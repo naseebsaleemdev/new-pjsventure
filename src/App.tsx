@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   GitCompareArrows,
   LayoutGrid,
@@ -62,6 +62,15 @@ import { VehicleSinglePage } from './components/VehicleSinglePage';
 import { INITIAL_BLOG_POSTS } from './data/initialBlogs';
 import { INITIAL_CHASSIS_REPORTS } from './data/chassisDecoder';
 import { INITIAL_PORTAL_QUERIES } from './data/initialQueries';
+import {
+  PersistResult,
+  fetchInventoryFromServer,
+  loadInventoryFromIdb,
+  loadInventoryFromLocalStorage,
+  saveInventoryToIdb,
+  saveInventoryToLocalStorage,
+  saveInventoryToServer,
+} from './data/inventoryStorage';
 import { DESTINATION_PORTS } from './data/ports';
 import {
   autoDetectDestinationPort,
@@ -79,14 +88,13 @@ import {
   PortalQuery,
   QueryStatus,
   ShippingMethod,
+  StaffUser,
   SteeringSide,
   Vehicle,
 } from './types/vehicle';
 
 type SortOption = 'fob-asc' | 'fob-desc' | 'year-desc' | 'mileage-asc';
 
-const VEHICLES_STORAGE_KEY = 'pjs_venture_vehicles_v2';
-const LEGACY_VEHICLES_STORAGE_KEY = 'pjs_venture_vehicles_v1';
 const QUERIES_STORAGE_KEY = 'pjs_venture_queries_v1';
 const CHASSIS_REPORTS_STORAGE_KEY = 'pjs_venture_chassis_reports_v1';
 const BLOG_STORAGE_KEY = 'pjs_venture_blogs_v1';
@@ -186,29 +194,31 @@ function routeToPath(route: PageRoute): string {
 }
 
 export default function App() {
-  const [vehicles, setVehicles] = useState<Vehicle[]>(() => {
-    try {
-      const saved = localStorage.getItem(VEHICLES_STORAGE_KEY);
-      if (saved !== null) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) return parsed;
-      }
-      const legacy = localStorage.getItem(LEGACY_VEHICLES_STORAGE_KEY);
-      if (legacy !== null) {
-        const parsedLegacy = JSON.parse(legacy);
-        if (Array.isArray(parsedLegacy)) {
-          const seedIds = new Set(VEHICLES.map((v) => v.id));
-          const customUnits = parsedLegacy.filter(
-            (v): v is Vehicle => Boolean(v && typeof v.id === 'string' && !seedIds.has(v.id))
-          );
-          return [...customUnits, ...VEHICLES];
-        }
-      }
-    } catch {
-      // Fallback to default stock
-    }
-    return VEHICLES;
+  const initialLocalRecord = useMemo(
+    () => loadInventoryFromLocalStorage(VEHICLES),
+    []
+  );
+
+  const [vehicles, setVehicles] = useState<Vehicle[]>(
+    () => initialLocalRecord?.vehicles ?? VEHICLES
+  );
+  const vehiclesRef = useRef<Vehicle[]>(vehicles);
+  const inventoryMetaRef = useRef<{ initialized: boolean; updatedAt: number }>({
+    initialized: initialLocalRecord?.initialized ?? false,
+    updatedAt: initialLocalRecord?.updatedAt ?? 0,
   });
+
+  const [staffAuthToken, setStaffAuthToken] = useState<string | null>(null);
+  const [staffUser, setStaffUser] = useState<StaffUser | null>(null);
+  const staffAuthTokenRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    vehiclesRef.current = vehicles;
+  }, [vehicles]);
+
+  useEffect(() => {
+    staffAuthTokenRef.current = staffAuthToken;
+  }, [staffAuthToken]);
 
   const [queries, setQueries] = useState<PortalQuery[]>(() => {
     try {
@@ -253,6 +263,72 @@ export default function App() {
 
   const [route, setRoute] = useState<PageRoute>(() => parseLocationRoute(vehicles));
 
+  // Hydrate persisted inventory from Server (/api/inventory) and IndexedDB on boot
+  useEffect(() => {
+    let cancelled = false;
+    const bootMeta = inventoryMetaRef.current;
+
+    Promise.all([fetchInventoryFromServer(), loadInventoryFromIdb()]).then(
+      ([serverRec, idbRec]) => {
+        if (cancelled) return;
+        // If the user already mutated inventory during this session before hydration finished, keep live edits
+        if (inventoryMetaRef.current.updatedAt > bootMeta.updatedAt) return;
+
+        const candidates = [
+          serverRec?.initialized ? serverRec : null,
+          idbRec?.initialized ? idbRec : null,
+          initialLocalRecord?.initialized ? initialLocalRecord : null,
+        ].filter((c): c is NonNullable<typeof c> => Boolean(c));
+
+        if (candidates.length === 0) return;
+
+        // Prefer newest initialized record; break ties in favor of server
+        candidates.sort((a, b) => b.updatedAt - a.updatedAt);
+        const winner = candidates[0];
+
+        vehiclesRef.current = winner.vehicles;
+        inventoryMetaRef.current = {
+          initialized: true,
+          updatedAt: winner.updatedAt,
+        };
+        setVehicles(winner.vehicles);
+
+        // Keep IndexedDB and localStorage mirrored with authoritative record
+        void saveInventoryToIdb(winner);
+        saveInventoryToLocalStorage(winner);
+
+        if (window.location.pathname.startsWith('/car/')) {
+          setRoute(parseLocationRoute(winner.vehicles));
+        }
+      }
+    );
+
+    return () => {
+      cancelled = true;
+    };
+  }, [initialLocalRecord]);
+
+  // Once staff logs in, ensure any locally saved inventory is synced to the server
+  useEffect(() => {
+    if (!staffAuthToken) return;
+    let cancelled = false;
+
+    fetchInventoryFromServer().then((serverRec) => {
+      if (cancelled) return;
+      const localMeta = inventoryMetaRef.current;
+      if (
+        localMeta.initialized &&
+        (!serverRec?.initialized || localMeta.updatedAt > serverRec.updatedAt)
+      ) {
+        void saveInventoryToServer(vehiclesRef.current, staffAuthToken);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [staffAuthToken]);
+
   useEffect(() => {
     try {
       localStorage.setItem(BLOG_STORAGE_KEY, JSON.stringify(blogPosts));
@@ -271,14 +347,6 @@ export default function App() {
       // Ignore storage quota errors
     }
   }, [chassisReports]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(VEHICLES_STORAGE_KEY, JSON.stringify(vehicles));
-    } catch {
-      // Ignore storage quota errors
-    }
-  }, [vehicles]);
 
   useEffect(() => {
     try {
@@ -546,31 +614,73 @@ export default function App() {
     return newQuery;
   };
 
-  const handleAddVehicle = (newVehicle: Vehicle) => {
-    setVehicles((prev) => [newVehicle, ...prev]);
+  const persistNextVehicles = async (
+    updater: (prev: Vehicle[]) => Vehicle[]
+  ): Promise<PersistResult> => {
+    const nextVehicles = updater(vehiclesRef.current);
+    const updatedAt = Date.now();
+    const record = { initialized: true, updatedAt, vehicles: nextVehicles };
+
+    vehiclesRef.current = nextVehicles;
+    inventoryMetaRef.current = { initialized: true, updatedAt };
+    setVehicles(nextVehicles);
+
+    const lsOk = saveInventoryToLocalStorage(record);
+    const idbOk = await saveInventoryToIdb(record);
+    const savedToDevice = lsOk || idbOk;
+
+    let savedToServer = false;
+    let error: string | undefined;
+    const token = staffAuthTokenRef.current;
+
+    if (token) {
+      const serverRes = await saveInventoryToServer(nextVehicles, token);
+      savedToServer = serverRes.ok;
+      if (serverRes.ok && serverRes.updatedAt) {
+        const syncedRecord = {
+          initialized: true,
+          updatedAt: serverRes.updatedAt,
+          vehicles: nextVehicles,
+        };
+        inventoryMetaRef.current = {
+          initialized: true,
+          updatedAt: serverRes.updatedAt,
+        };
+        void saveInventoryToIdb(syncedRecord);
+        saveInventoryToLocalStorage(syncedRecord);
+      } else if (!serverRes.ok) {
+        error = serverRes.error;
+      }
+    }
+
+    return { savedToServer, savedToDevice, error };
   };
 
-  const handleUpdateVehicle = (updated: Vehicle) => {
-    setVehicles((prev) => prev.map((v) => (v.id === updated.id ? updated : v)));
-  };
+  const handleAddVehicle = (newVehicle: Vehicle): Promise<PersistResult> =>
+    persistNextVehicles((prev) => [newVehicle, ...prev]);
 
-  const handleDeleteVehicle = (vehicleId: string) => {
-    setVehicles((prev) => prev.filter((v) => v.id !== vehicleId));
+  const handleUpdateVehicle = (updated: Vehicle): Promise<PersistResult> =>
+    persistNextVehicles((prev) =>
+      prev.map((v) => (v.id === updated.id ? updated : v))
+    );
+
+  const handleDeleteVehicle = (vehicleId: string): Promise<PersistResult> => {
     setInquiryList((prev) => prev.filter((v) => v.id !== vehicleId));
     setCompareIds((prev) => prev.filter((id) => id !== vehicleId));
+    return persistNextVehicles((prev) => prev.filter((v) => v.id !== vehicleId));
   };
 
-  const handleBulkDeleteVehicles = (vehicleIds: string[]) => {
+  const handleBulkDeleteVehicles = (vehicleIds: string[]): Promise<PersistResult> => {
     const idSet = new Set(vehicleIds);
-    setVehicles((prev) => prev.filter((v) => !idSet.has(v.id)));
     setInquiryList((prev) => prev.filter((v) => !idSet.has(v.id)));
     setCompareIds((prev) => prev.filter((id) => !idSet.has(id)));
+    return persistNextVehicles((prev) => prev.filter((v) => !idSet.has(v.id)));
   };
 
-  const handleClearAllVehicles = () => {
-    setVehicles([]);
+  const handleClearAllVehicles = (): Promise<PersistResult> => {
     setInquiryList([]);
     setCompareIds([]);
+    return persistNextVehicles(() => []);
   };
 
   const handleUpdateQueryStatus = (
@@ -1267,6 +1377,12 @@ export default function App() {
             vehicles={vehicles}
             queries={queries}
             blogPosts={blogPosts}
+            authToken={staffAuthToken}
+            currentUser={staffUser}
+            onAuthSessionChange={(token, user) => {
+              setStaffAuthToken(token);
+              setStaffUser(user);
+            }}
             onAddVehicle={handleAddVehicle}
             onUpdateVehicle={handleUpdateVehicle}
             onDeleteVehicle={handleDeleteVehicle}

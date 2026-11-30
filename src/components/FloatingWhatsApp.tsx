@@ -34,6 +34,8 @@ export function FloatingWhatsApp({
   onSubmitWhatsAppQuery,
 }: FloatingWhatsAppProps) {
   const [isOpen, setIsOpen] = useState(false);
+  const [shouldRender, setShouldRender] = useState(false);
+  const [isVisible, setIsVisible] = useState(false);
   const [selectedStockNo, setSelectedStockNo] = useState(
     activeVehicle?.stockNo || ''
   );
@@ -49,6 +51,8 @@ export function FloatingWhatsApp({
 
   const dialogRef = useRef<HTMLDivElement>(null);
   const focusTimerRef = useRef<number | null>(null);
+  const exitTimerRef = useRef<number | null>(null);
+  const rafRef = useRef<number | null>(null);
   const [viewportMetrics, setViewportMetrics] = useState(() => ({
     width: typeof window !== 'undefined' ? window.innerWidth : 1024,
     height: typeof window !== 'undefined' ? window.innerHeight : 768,
@@ -61,9 +65,47 @@ export function FloatingWhatsApp({
     setSelectedStockNo(activeVehicle?.stockNo || '');
   }, [activeVehicle?.id, activeVehicle?.stockNo]);
 
+  // Coordinate mount + two-frame entrance and smooth exit transitions
+  useEffect(() => {
+    if (exitTimerRef.current !== null) {
+      window.clearTimeout(exitTimerRef.current);
+      exitTimerRef.current = null;
+    }
+    if (rafRef.current !== null) {
+      window.cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+
+    if (isOpen) {
+      setShouldRender(true);
+      rafRef.current = window.requestAnimationFrame(() => {
+        rafRef.current = window.requestAnimationFrame(() => {
+          setIsVisible(true);
+        });
+      });
+    } else if (shouldRender) {
+      setIsVisible(false);
+      exitTimerRef.current = window.setTimeout(() => {
+        setShouldRender(false);
+        exitTimerRef.current = null;
+      }, 180);
+    }
+
+    return () => {
+      if (exitTimerRef.current !== null) {
+        window.clearTimeout(exitTimerRef.current);
+        exitTimerRef.current = null;
+      }
+      if (rafRef.current !== null) {
+        window.cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+    };
+  }, [isOpen, shouldRender]);
+
   // Track visualViewport so the dialog fits above the mobile keyboard without clipping
   useEffect(() => {
-    if (!isOpen || typeof window === 'undefined') return;
+    if (!shouldRender || typeof window === 'undefined') return;
 
     const updateMetrics = () => {
       const vv = window.visualViewport;
@@ -99,7 +141,7 @@ export function FloatingWhatsApp({
         focusTimerRef.current = null;
       }
     };
-  }, [isOpen]);
+  }, [shouldRender]);
 
   const useViewportSheet =
     viewportMetrics.width < 640 ||
@@ -108,7 +150,7 @@ export function FloatingWhatsApp({
 
   useEffect(() => {
     const el = dialogRef.current;
-    if (!isOpen || !el) return;
+    if (!shouldRender || !el) return;
 
     if (useViewportSheet) {
       const margin = viewportMetrics.width < 640 ? 8 : 12;
@@ -123,7 +165,7 @@ export function FloatingWhatsApp({
       el.style.removeProperty('--wa-vv-top');
       el.style.removeProperty('--wa-vv-max-h');
     }
-  }, [isOpen, useViewportSheet, viewportMetrics]);
+  }, [shouldRender, useViewportSheet, viewportMetrics]);
 
   const handleFieldFocus = (target: EventTarget | null) => {
     if (!(target instanceof HTMLElement)) return;
@@ -224,9 +266,11 @@ export function FloatingWhatsApp({
 
   return (
     <>
-      {isOpen && useViewportSheet && (
+      {shouldRender && useViewportSheet && (
         <div
-          className="fixed inset-0 z-40 bg-slate-950/35 backdrop-blur-[1px]"
+          className={`fixed inset-0 z-40 bg-slate-950/35 backdrop-blur-[1px] transition-opacity duration-200 ease-out motion-reduce:transition-none ${
+            isVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'
+          }`}
           onClick={() => setIsOpen(false)}
           aria-hidden="true"
         />
@@ -234,25 +278,29 @@ export function FloatingWhatsApp({
 
       <div
         className={`fixed right-3 sm:right-5 ${
-          isOpen ? 'z-50' : 'z-40'
-        } transition-all duration-200 ${
+          shouldRender ? 'z-50' : 'z-40'
+        } transition-[bottom] duration-200 ${
           hasBottomCompareBar ? 'bottom-20' : 'bottom-4 sm:bottom-5'
         }`}
       >
-        {isOpen && (
+        {shouldRender && (
           <div
             ref={dialogRef}
             role="dialog"
             aria-label="WhatsApp Sales Team Quick Inquiry"
-            className={
+            className={`${
               useViewportSheet
-                ? 'fixed inset-x-2.5 sm:left-auto sm:right-5 sm:w-[380px] top-[var(--wa-vv-top,0.5rem)] max-h-[var(--wa-vv-max-h,calc(100dvh-1rem))] z-50 flex flex-col overflow-hidden bg-white border border-slate-200 rounded-xl shadow-2xl'
+                ? 'fixed inset-x-2.5 sm:left-auto sm:right-5 sm:w-[380px] top-[var(--wa-vv-top,0.5rem)] max-h-[var(--wa-vv-max-h,calc(100dvh-1rem))] z-50 origin-bottom'
                 : `mb-3 w-[380px] ${
                     hasBottomCompareBar
                       ? 'max-h-[min(640px,calc(100dvh-160px))]'
                       : 'max-h-[min(640px,calc(100dvh-104px))]'
-                  } flex flex-col overflow-hidden bg-white border border-slate-200 rounded-xl shadow-2xl`
-            }
+                  } origin-bottom-right`
+            } flex flex-col overflow-hidden bg-white border border-slate-200 rounded-xl shadow-2xl transition-[opacity,transform] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none motion-reduce:transform-none ${
+              isVisible
+                ? 'opacity-100 translate-y-0 scale-100'
+                : 'opacity-0 translate-y-3 scale-95 pointer-events-none'
+            }`}
           >
             <div className="bg-[#15803D] text-white px-4 py-2.5 sm:py-3 flex items-center justify-between shrink-0">
               <div>
@@ -517,8 +565,9 @@ export function FloatingWhatsApp({
           <button
             type="button"
             onClick={() => setIsOpen((prev) => !prev)}
+            aria-expanded={isOpen}
             aria-label="Message Pjs Venture sales team on WhatsApp"
-            className="inline-flex items-center gap-2 px-4 py-3 rounded-full bg-[#15803D] hover:bg-[#166534] text-white shadow-lg border border-emerald-700 transition-transform duration-150 hover:-translate-y-0.5 cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-2 px-4 py-3 rounded-full bg-[#15803D] hover:bg-[#166534] text-white shadow-lg border border-emerald-700 transition-transform duration-150 hover:-translate-y-0.5 active:scale-95 cursor-pointer whitespace-nowrap"
           >
             <MessageCircle className="w-5 h-5 shrink-0" aria-hidden="true" />
             <span className="text-xs font-semibold hidden sm:inline">

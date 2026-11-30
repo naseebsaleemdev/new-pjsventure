@@ -32,7 +32,7 @@ interface SessionPayload {
   exp: number;
 }
 
-type AdminRequest = IncomingMessage & { body?: unknown };
+type AdminRequest = IncomingMessage & { body?: unknown; originalUrl?: string };
 
 const SESSION_SECRET =
   process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
@@ -46,7 +46,7 @@ function sendJson(res: ServerResponse, statusCode: number, payload: unknown): vo
   res.end(JSON.stringify(payload));
 }
 
-function getUsersFilePath(): string {
+function getDataFilePath(fileName: string): string {
   const preferredDir =
     process.env.VERCEL === '1'
       ? path.join('/tmp', 'pjs-venture-data')
@@ -55,19 +55,57 @@ function getUsersFilePath(): string {
     if (!fs.existsSync(preferredDir)) {
       fs.mkdirSync(preferredDir, { recursive: true });
     }
-    return path.resolve(preferredDir, 'staff-users.json');
+    return path.resolve(preferredDir, fileName);
   } catch {
     const tmpDir = path.join('/tmp', 'pjs-venture-data');
     if (!fs.existsSync(tmpDir)) {
       fs.mkdirSync(tmpDir, { recursive: true });
     }
-    return path.resolve(tmpDir, 'staff-users.json');
+    return path.resolve(tmpDir, fileName);
   }
+}
+
+interface StoredInventoryRecord {
+  initialized: boolean;
+  updatedAt: number;
+  vehicles: unknown[];
+}
+
+function loadInventoryRecord(): StoredInventoryRecord {
+  try {
+    const filePath = getDataFilePath('vehicles.json');
+    if (!fs.existsSync(filePath)) {
+      return { initialized: false, updatedAt: 0, vehicles: [] };
+    }
+    const raw = fs.readFileSync(filePath, 'utf8');
+    const parsed = JSON.parse(raw) as Partial<StoredInventoryRecord>;
+    if (parsed && Array.isArray(parsed.vehicles)) {
+      return {
+        initialized: parsed.initialized !== false,
+        updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : Date.now(),
+        vehicles: parsed.vehicles,
+      };
+    }
+    return { initialized: false, updatedAt: 0, vehicles: [] };
+  } catch {
+    return { initialized: false, updatedAt: 0, vehicles: [] };
+  }
+}
+
+function saveInventoryRecord(vehicles: unknown[]): StoredInventoryRecord {
+  const record: StoredInventoryRecord = {
+    initialized: true,
+    updatedAt: Date.now(),
+    vehicles,
+  };
+  const filePath = getDataFilePath('vehicles.json');
+  fs.writeFileSync(filePath, JSON.stringify(record), 'utf8');
+  return record;
 }
 
 function loadUsers(): StoredStaffUser[] {
   try {
-    const filePath = getUsersFilePath();
+    const filePath = getDataFilePath('staff-users.json');
     if (!fs.existsSync(filePath)) return [];
     const raw = fs.readFileSync(filePath, 'utf8');
     const parsed = JSON.parse(raw);
@@ -78,7 +116,7 @@ function loadUsers(): StoredStaffUser[] {
 }
 
 function saveUsers(users: StoredStaffUser[]): void {
-  const filePath = getUsersFilePath();
+  const filePath = getDataFilePath('staff-users.json');
   fs.writeFileSync(filePath, JSON.stringify(users, null, 2), 'utf8');
 }
 
@@ -172,8 +210,8 @@ async function readJsonBody(req: AdminRequest): Promise<Record<string, unknown>>
   for await (const chunk of req) {
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     totalBytes += buf.length;
-    if (totalBytes > 2 * 1024 * 1024) {
-      throw new Error('Request body exceeds 2MB limit');
+    if (totalBytes > 25 * 1024 * 1024) {
+      throw new Error('Request body exceeds 25MB limit');
     }
     chunks.push(buf);
   }
@@ -194,6 +232,12 @@ function normalizeRoutePath(rawUrl: string | undefined): string {
   if (pathOnly === '/api/location' || pathOnly === '/location') {
     return '/location';
   }
+  if (pathOnly === '/api/inventory' || pathOnly === '/inventory') {
+    return '/inventory';
+  }
+  if (pathOnly.startsWith('/api/inventory/')) {
+    return pathOnly.slice('/api'.length);
+  }
   if (pathOnly.startsWith('/api/admin')) {
     return pathOnly.slice('/api/admin'.length) || '/';
   }
@@ -208,7 +252,7 @@ export async function handleAdminRequest(
   res: ServerResponse
 ): Promise<void> {
   const method = (req.method || 'GET').toUpperCase();
-  const routePath = normalizeRoutePath(req.url);
+  const routePath = normalizeRoutePath(req.originalUrl || req.url);
 
   if (method === 'OPTIONS') {
     res.statusCode = 204;
@@ -254,6 +298,34 @@ export async function handleAdminRequest(
         longitude: Number.isFinite(lngNum) ? lngNum : null,
       });
       return;
+    }
+
+    if (routePath === '/inventory') {
+      if (method === 'GET') {
+        const record = loadInventoryRecord();
+        sendJson(res, 200, record);
+        return;
+      }
+
+      if (method === 'PUT') {
+        const session = extractBearerSession(req);
+        if (!session) {
+          sendJson(res, 401, { error: 'Staff authentication required to save inventory.' });
+          return;
+        }
+        const body = await readJsonBody(req);
+        if (!Array.isArray(body.vehicles)) {
+          sendJson(res, 400, { error: 'Request must include a vehicles array.' });
+          return;
+        }
+        const saved = saveInventoryRecord(body.vehicles);
+        sendJson(res, 200, {
+          ok: true,
+          updatedAt: saved.updatedAt,
+          count: saved.vehicles.length,
+        });
+        return;
+      }
     }
 
     if (method === 'GET' && routePath === '/auth-status') {

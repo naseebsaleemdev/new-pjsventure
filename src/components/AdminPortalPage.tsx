@@ -20,6 +20,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { compressImageFile, PersistResult } from '../data/inventoryStorage';
 import {
   BlogCategory,
   BlogPost,
@@ -44,11 +45,14 @@ interface AdminPortalPageProps {
   vehicles: Vehicle[];
   queries: PortalQuery[];
   blogPosts: BlogPost[];
-  onAddVehicle: (vehicle: Vehicle) => void;
-  onUpdateVehicle: (vehicle: Vehicle) => void;
-  onDeleteVehicle: (vehicleId: string) => void;
-  onBulkDeleteVehicles: (vehicleIds: string[]) => void;
-  onClearAllVehicles: () => void;
+  authToken: string | null;
+  currentUser: StaffUser | null;
+  onAuthSessionChange: (token: string | null, user: StaffUser | null) => void;
+  onAddVehicle: (vehicle: Vehicle) => Promise<PersistResult> | PersistResult;
+  onUpdateVehicle: (vehicle: Vehicle) => Promise<PersistResult> | PersistResult;
+  onDeleteVehicle: (vehicleId: string) => Promise<PersistResult> | PersistResult;
+  onBulkDeleteVehicles: (vehicleIds: string[]) => Promise<PersistResult> | PersistResult;
+  onClearAllVehicles: () => Promise<PersistResult> | PersistResult;
   onUpdateQueryStatus: (queryId: string, status: QueryStatus, adminNote?: string) => void;
   onDeleteQuery: (queryId: string) => void;
   onClearAllQueries: () => void;
@@ -69,6 +73,9 @@ export function AdminPortalPage({
   vehicles,
   queries,
   blogPosts,
+  authToken,
+  currentUser,
+  onAuthSessionChange,
   onAddVehicle,
   onUpdateVehicle,
   onDeleteVehicle,
@@ -89,14 +96,12 @@ export function AdminPortalPage({
     'queries' | 'add-car' | 'inventory' | 'blog-posts' | 'users'
   >(initialTab);
 
-  // Staff Authentication & User Details State (Bearer token held strictly in React memory)
+  // Staff Authentication & User Details State (Bearer token held strictly in App memory)
   const [authLoading, setAuthLoading] = useState(true);
   const [authStatus, setAuthStatus] = useState<{
     initialized: boolean;
     envPasscodeActive: boolean;
   }>({ initialized: false, envPasscodeActive: false });
-  const [authToken, setAuthToken] = useState<string | null>(null);
-  const [currentUser, setCurrentUser] = useState<StaffUser | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
   const [authSubmitting, setAuthSubmitting] = useState(false);
 
@@ -197,6 +202,9 @@ export function AdminPortalPage({
   const [addedBanner, setAddedBanner] = useState<Vehicle | null>(null);
   const [saveToast, setSaveToast] = useState<Vehicle | null>(null);
   const [actionToast, setActionToast] = useState<string | null>(null);
+  const [isProcessingImages, setIsProcessingImages] = useState(false);
+  const [isSavingVehicle, setIsSavingVehicle] = useState(false);
+  const [vehicleSaveError, setVehicleSaveError] = useState<string | null>(null);
   const [selectedVehicleIds, setSelectedVehicleIds] = useState<string[]>([]);
   const [confirmClearStock, setConfirmClearStock] = useState(false);
   const [confirmClearQueries, setConfirmClearQueries] = useState(false);
@@ -311,8 +319,7 @@ export function AdminPortalPage({
         );
         return;
       }
-      setAuthToken(data.token);
-      setCurrentUser(data.user);
+      onAuthSessionChange(data.token, data.user);
       setAuthStatus((prev) => ({ ...prev, initialized: true }));
       setLoginPassword('');
       setLoginConfirmPassword('');
@@ -344,8 +351,7 @@ export function AdminPortalPage({
         );
         return;
       }
-      setAuthToken(data.token);
-      setCurrentUser(data.user);
+      onAuthSessionChange(data.token, data.user);
       setLoginPassword('');
     } catch {
       setAuthError('Network error while signing in.');
@@ -365,8 +371,7 @@ export function AdminPortalPage({
         // Ignore logout failure
       }
     }
-    setAuthToken(null);
-    setCurrentUser(null);
+    onAuthSessionChange(null, null);
     setStaffUsers([]);
   };
 
@@ -462,21 +467,24 @@ export function AdminPortalPage({
       .includes(s);
   });
 
-  const handleImageFileUpload = (e: ChangeEvent<HTMLInputElement>) => {
+  const handleImageFileUpload = async (e: ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
-
-    Array.from(files).forEach((file) => {
-      const reader = new FileReader();
-      reader.onload = () => {
-        if (typeof reader.result === 'string') {
-          const dataUrl = reader.result;
-          setGalleryImages((prev) => [...prev, dataUrl]);
-        }
-      };
-      reader.readAsDataURL(file);
-    });
+    const selectedFiles = Array.from(files);
     e.target.value = '';
+
+    setIsProcessingImages(true);
+    setVehicleSaveError(null);
+    try {
+      const compressedUrls = await Promise.all(
+        selectedFiles.map((file) => compressImageFile(file))
+      );
+      setGalleryImages((prev) => [...prev, ...compressedUrls]);
+    } catch {
+      setVehicleSaveError('Could not process one or more selected photos.');
+    } finally {
+      setIsProcessingImages(false);
+    }
   };
 
   const handleAddImageUrl = () => {
@@ -520,17 +528,16 @@ export function AdminPortalPage({
     }
   };
 
-  const handleBlogCoverUpload = (e: ChangeEvent<HTMLInputElement>) => {
+  const handleBlogCoverUpload = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setBlogCoverImage(reader.result);
-      }
-    };
-    reader.readAsDataURL(file);
     e.target.value = '';
+    try {
+      const compressed = await compressImageFile(file, 1400, 0.82);
+      setBlogCoverImage(compressed);
+    } catch {
+      // Ignore image processing error
+    }
   };
 
   const appendBlogBlock = (snippet: string) => {
@@ -618,9 +625,12 @@ export function AdminPortalPage({
     return `${p.title} ${p.slug} ${p.category} ${p.author}`.toLowerCase().includes(s);
   });
 
-  const handleAddCarSubmit = (e: FormEvent) => {
+  const handleAddCarSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!make.trim() || !model.trim() || !chassisCode.trim()) return;
+    if (!make.trim() || !model.trim() || !chassisCode.trim() || isSavingVehicle) return;
+
+    setVehicleSaveError(null);
+    setIsSavingVehicle(true);
 
     const finalGallery =
       galleryImages.length > 0 ? galleryImages : [DEFAULT_FALLBACK_VEHICLE_IMAGE];
@@ -669,15 +679,26 @@ export function AdminPortalPage({
       availability: stockLocation === 'Japan Yard' ? yardAvailability : 'Port Balance',
     };
 
-    onAddVehicle(newVehicle);
-    setAddedBanner(newVehicle);
-    setSaveToast(newVehicle);
-    setModel('');
-    setTrim('');
-    setChassisCode('');
-    setGalleryImages([]);
-    setStockNo(`PJV-${84500 + vehicles.length + 2}`);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    try {
+      const result = await onAddVehicle(newVehicle);
+      if (result && !result.savedToServer && result.error) {
+        setVehicleSaveError(
+          `Saved locally on this browser, but server sync returned: ${result.error}`
+        );
+      }
+      setAddedBanner(newVehicle);
+      setSaveToast(newVehicle);
+      setModel('');
+      setTrim('');
+      setChassisCode('');
+      setGalleryImages([]);
+      setStockNo(`PJV-${84500 + vehicles.length + 2}`);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch {
+      setVehicleSaveError('Could not save this vehicle. Please try again.');
+    } finally {
+      setIsSavingVehicle(false);
+    }
   };
 
   const statusTextColor = (status: QueryStatus) => {
@@ -2059,15 +2080,16 @@ export function AdminPortalPage({
                         htmlFor="add-upload-photo"
                         className="block text-xs font-semibold text-slate-700 mb-1"
                       >
-                        Upload Multiple Local Photos
+                        Upload Multiple Local Photos {isProcessingImages ? '(Optimizing...)' : ''}
                       </label>
                       <input
                         id="add-upload-photo"
                         type="file"
                         accept="image/*"
                         multiple
+                        disabled={isProcessingImages}
                         onChange={handleImageFileUpload}
-                        className="w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-slate-900 file:text-white hover:file:bg-slate-800 cursor-pointer"
+                        className="w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-slate-900 file:text-white hover:file:bg-slate-800 cursor-pointer disabled:opacity-60"
                       />
                     </div>
 
@@ -2126,12 +2148,23 @@ export function AdminPortalPage({
                   />
                 </div>
 
+                {vehicleSaveError && (
+                  <div className="sm:col-span-2 lg:col-span-3 p-3 bg-amber-50 border border-amber-200 rounded-lg text-xs font-medium text-amber-900">
+                    {vehicleSaveError}
+                  </div>
+                )}
+
                 <div className="sm:col-span-2 lg:col-span-3 pt-2 flex flex-wrap items-center gap-4">
                   <button
                     type="submit"
-                    className="px-6 py-3 text-sm font-semibold text-white bg-[#B91C1C] hover:bg-[#991B1B] rounded-lg transition-colors cursor-pointer"
+                    disabled={isSavingVehicle || isProcessingImages}
+                    className="px-6 py-3 text-sm font-semibold text-white bg-[#B91C1C] hover:bg-[#991B1B] rounded-lg transition-colors cursor-pointer disabled:opacity-60"
                   >
-                    Publish Vehicle to Export Stock
+                    {isProcessingImages
+                      ? 'Optimizing Photos...'
+                      : isSavingVehicle
+                        ? 'Saving to Export Stock...'
+                        : 'Publish Vehicle to Export Stock'}
                   </button>
                   {addedBanner && (
                     <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-800">
