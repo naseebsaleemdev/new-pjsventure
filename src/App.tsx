@@ -59,9 +59,30 @@ import { UsedCarsPage } from './components/UsedCarsPage';
 import { VehicleCard } from './components/VehicleCard';
 import { VehicleRowCard } from './components/VehicleRowCard';
 import { VehicleSinglePage } from './components/VehicleSinglePage';
+import { onAuthStateChanged, type User } from 'firebase/auth';
 import { INITIAL_BLOG_POSTS } from './data/initialBlogs';
 import { INITIAL_CHASSIS_REPORTS } from './data/chassisDecoder';
 import { INITIAL_PORTAL_QUERIES } from './data/initialQueries';
+import {
+  bulkDeleteVehiclesFromFirestore,
+  clearAllBlogPostsFromFirestore,
+  clearAllQueriesFromFirestore,
+  clearAllVehiclesFromFirestore,
+  createQueryInFirestore,
+  deleteBlogPostFromFirestore,
+  deleteQueryFromFirestore,
+  deleteVehicleFromFirestore,
+  getAuthorizedAdminProfile,
+  saveBlogPostToFirestore,
+  saveChassisReportToFirestore,
+  saveVehicleToFirestore,
+  subscribeAdminQueries,
+  subscribeBlogPosts,
+  subscribeChassisReports,
+  subscribeCloudInventory,
+  syncLocalInventoryToCloud,
+  updateQueryInFirestore,
+} from './data/firebaseStore';
 import {
   PersistResult,
   fetchInventoryFromServer,
@@ -78,6 +99,7 @@ import {
   detectPortSynchronously,
 } from './data/portDetector';
 import { VEHICLES } from './data/vehicles';
+import { auth } from './firebase';
 import {
   BlogPost,
   BodyType,
@@ -131,7 +153,7 @@ function parseLocationRoute(vehicles: Vehicle[]): PageRoute {
   if (target === '/port-balance') return { name: 'port-balance' };
   if (target.startsWith('/car/')) {
     const id = target.slice('/car/'.length);
-    if (vehicles.some((v) => v.id === id)) {
+    if (id) {
       return { name: 'car', vehicleId: id };
     }
   }
@@ -212,6 +234,17 @@ export default function App() {
   const [staffUser, setStaffUser] = useState<StaffUser | null>(null);
   const staffAuthTokenRef = useRef<string | null>(null);
 
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [firebaseAuthReady, setFirebaseAuthReady] = useState<boolean>(false);
+  const [isFirebaseAdmin, setIsFirebaseAdmin] = useState<boolean>(false);
+  const [isSuperAdmin, setIsSuperAdmin] = useState<boolean>(false);
+  const isFirebaseAdminRef = useRef<boolean>(false);
+
+  const [cloudLoaded, setCloudLoaded] = useState<boolean>(false);
+  const [cloudInitialized, setCloudInitialized] = useState<boolean>(false);
+  const cloudInitializedRef = useRef<boolean>(false);
+  const hadCloudBlogsRef = useRef<boolean>(false);
+
   useEffect(() => {
     vehiclesRef.current = vehicles;
   }, [vehicles]);
@@ -219,6 +252,10 @@ export default function App() {
   useEffect(() => {
     staffAuthTokenRef.current = staffAuthToken;
   }, [staffAuthToken]);
+
+  useEffect(() => {
+    isFirebaseAdminRef.current = isFirebaseAdmin;
+  }, [isFirebaseAdmin]);
 
   const [queries, setQueries] = useState<PortalQuery[]>(() => {
     try {
@@ -263,7 +300,7 @@ export default function App() {
 
   const [route, setRoute] = useState<PageRoute>(() => parseLocationRoute(vehicles));
 
-  // Hydrate persisted inventory from Server (/api/inventory) and IndexedDB on boot
+  // Hydrate persisted inventory from local Server (/api/inventory) and IndexedDB on boot (fallback only if Firestore isn't initialized yet)
   useEffect(() => {
     let cancelled = false;
     const bootMeta = inventoryMetaRef.current;
@@ -271,6 +308,8 @@ export default function App() {
     Promise.all([fetchInventoryFromServer(), loadInventoryFromIdb()]).then(
       ([serverRec, idbRec]) => {
         if (cancelled) return;
+        // Never overwrite authoritative cloud Firestore inventory once initialized
+        if (cloudInitializedRef.current) return;
         // If the user already mutated inventory during this session before hydration finished, keep live edits
         if (inventoryMetaRef.current.updatedAt > bootMeta.updatedAt) return;
 
@@ -308,26 +347,111 @@ export default function App() {
     };
   }, [initialLocalRecord]);
 
-  // Once staff logs in, ensure any locally saved inventory is synced to the server
+  // Listen to Firebase Auth state for admin/employee session & cloud writes
   useEffect(() => {
-    if (!staffAuthToken) return;
-    let cancelled = false;
+    const unsub = onAuthStateChanged(auth, async (user) => {
+      setFirebaseUser(user);
+      if (user) {
+        const profile = await getAuthorizedAdminProfile(user);
+        const adminOk = profile !== null;
+        setIsFirebaseAdmin(adminOk);
+        isFirebaseAdminRef.current = adminOk;
+        setIsSuperAdmin(profile?.role === 'Super Admin');
+        if (profile) {
+          setStaffUser({
+            id: profile.uid,
+            fullName: profile.fullName,
+            email: profile.username || profile.email,
+            role: profile.role,
+            portDesk: profile.portDesk || 'Yokohama Export Desk',
+            active: true,
+            createdAt: new Date().toISOString().slice(0, 10),
+          });
+        } else {
+          setStaffUser(null);
+        }
+      } else {
+        setIsFirebaseAdmin(false);
+        setIsSuperAdmin(false);
+        isFirebaseAdminRef.current = false;
+        setStaffUser(null);
+      }
+      setFirebaseAuthReady(true);
+    });
+    return () => unsub();
+  }, []);
 
-    fetchInventoryFromServer().then((serverRec) => {
-      if (cancelled) return;
-      const localMeta = inventoryMetaRef.current;
-      if (
-        localMeta.initialized &&
-        (!serverRec?.initialized || localMeta.updatedAt > serverRec.updatedAt)
-      ) {
-        void saveInventoryToServer(vehiclesRef.current, staffAuthToken);
+  // Real-time Firestore subscription for public storefront inventory (never falls back to demo stock once initialized)
+  useEffect(() => {
+    const unsub = subscribeCloudInventory(
+      (snapshot) => {
+        setCloudLoaded(true);
+        setCloudInitialized(snapshot.initialized);
+        cloudInitializedRef.current = snapshot.initialized;
+
+        if (snapshot.initialized) {
+          const syncedAt = Date.now();
+          vehiclesRef.current = snapshot.vehicles;
+          inventoryMetaRef.current = { initialized: true, updatedAt: syncedAt };
+          setVehicles(snapshot.vehicles);
+
+          const record = {
+            initialized: true,
+            updatedAt: syncedAt,
+            vehicles: snapshot.vehicles,
+          };
+          void saveInventoryToIdb(record);
+          saveInventoryToLocalStorage(record);
+
+          if (window.location.pathname.startsWith('/car/')) {
+            setRoute(parseLocationRoute(snapshot.vehicles));
+          }
+        }
+      },
+      () => {
+        setCloudLoaded(true);
+      }
+    );
+    return () => unsub();
+  }, []);
+
+  // Real-time Firestore subscription for Blog Posts
+  useEffect(() => {
+    if (!firebaseAuthReady) return;
+    const unsub = subscribeBlogPosts(isFirebaseAdmin, (posts) => {
+      if (posts.length > 0) {
+        hadCloudBlogsRef.current = true;
+        setBlogPosts(posts);
+      } else if (hadCloudBlogsRef.current) {
+        setBlogPosts([]);
       }
     });
+    return () => unsub();
+  }, [firebaseAuthReady, isFirebaseAdmin]);
 
-    return () => {
-      cancelled = true;
-    };
-  }, [staffAuthToken]);
+  // Real-time Firestore subscription for Chassis Reports
+  useEffect(() => {
+    const unsub = subscribeChassisReports((reports) => {
+      if (reports.length === 0) return;
+      setChassisReports(() => {
+        const cloudIds = new Set(reports.map((r) => r.id));
+        const mergedDefaults = INITIAL_CHASSIS_REPORTS.filter(
+          (r) => !cloudIds.has(r.id)
+        );
+        return [...reports, ...mergedDefaults];
+      });
+    });
+    return () => unsub();
+  }, []);
+
+  // Real-time Firestore subscription for Admin Buyer Inquiries (strictly admin-only)
+  useEffect(() => {
+    if (!isFirebaseAdmin) return;
+    const unsub = subscribeAdminQueries((cloudQueries) => {
+      setQueries(cloudQueries);
+    });
+    return () => unsub();
+  }, [isFirebaseAdmin]);
 
   useEffect(() => {
     try {
@@ -611,11 +735,15 @@ export default function App() {
     };
 
     setQueries((prev) => [newQuery, ...prev]);
+    void createQueryInFirestore(newQuery).catch(() => {
+      // Fallback kept locally if offline
+    });
     return newQuery;
   };
 
   const persistNextVehicles = async (
-    updater: (prev: Vehicle[]) => Vehicle[]
+    updater: (prev: Vehicle[]) => Vehicle[],
+    cloudSyncFn?: () => Promise<void>
   ): Promise<PersistResult> => {
     const nextVehicles = updater(vehiclesRef.current);
     const updatedAt = Date.now();
@@ -631,56 +759,122 @@ export default function App() {
 
     let savedToServer = false;
     let error: string | undefined;
-    const token = staffAuthTokenRef.current;
 
-    if (token) {
-      const serverRes = await saveInventoryToServer(nextVehicles, token);
-      savedToServer = serverRes.ok;
-      if (serverRes.ok && serverRes.updatedAt) {
-        const syncedRecord = {
-          initialized: true,
-          updatedAt: serverRes.updatedAt,
-          vehicles: nextVehicles,
-        };
-        inventoryMetaRef.current = {
-          initialized: true,
-          updatedAt: serverRes.updatedAt,
-        };
-        void saveInventoryToIdb(syncedRecord);
-        saveInventoryToLocalStorage(syncedRecord);
-      } else if (!serverRes.ok) {
-        error = serverRes.error;
+    if (cloudSyncFn && isFirebaseAdminRef.current) {
+      try {
+        await cloudSyncFn();
+        savedToServer = true;
+        cloudInitializedRef.current = true;
+        setCloudInitialized(true);
+      } catch (err) {
+        error =
+          err instanceof Error
+            ? err.message
+            : 'Could not sync changes to Firestore cloud database.';
       }
+    } else if (staffAuthTokenRef.current) {
+      const serverRes = await saveInventoryToServer(
+        nextVehicles,
+        staffAuthTokenRef.current
+      );
+      savedToServer = serverRes.ok;
+      if (!serverRes.ok) error = serverRes.error;
     }
 
     return { savedToServer, savedToDevice, error };
   };
 
+  const handleSyncLocalToCloud = async (): Promise<PersistResult> => {
+    if (!isFirebaseAdminRef.current) {
+      return {
+        savedToServer: false,
+        savedToDevice: true,
+        error: 'Sign in with an authorized Admin Google account first.',
+      };
+    }
+    try {
+      await syncLocalInventoryToCloud(vehiclesRef.current);
+      cloudInitializedRef.current = true;
+      setCloudInitialized(true);
+      return { savedToServer: true, savedToDevice: true };
+    } catch (err) {
+      return {
+        savedToServer: false,
+        savedToDevice: true,
+        error:
+          err instanceof Error ? err.message : 'Cloud synchronization failed.',
+      };
+    }
+  };
+
   const handleAddVehicle = (newVehicle: Vehicle): Promise<PersistResult> =>
-    persistNextVehicles((prev) => [newVehicle, ...prev]);
+    persistNextVehicles(
+      (prev) => [newVehicle, ...prev],
+      async () => {
+        if (!cloudInitializedRef.current) {
+          await syncLocalInventoryToCloud([newVehicle, ...vehiclesRef.current.filter((v) => v.id !== newVehicle.id)]);
+        } else {
+          await saveVehicleToFirestore(newVehicle);
+        }
+      }
+    );
 
   const handleUpdateVehicle = (updated: Vehicle): Promise<PersistResult> =>
-    persistNextVehicles((prev) =>
-      prev.map((v) => (v.id === updated.id ? updated : v))
+    persistNextVehicles(
+      (prev) => prev.map((v) => (v.id === updated.id ? updated : v)),
+      async () => {
+        if (!cloudInitializedRef.current) {
+          await syncLocalInventoryToCloud(
+            vehiclesRef.current.map((v) => (v.id === updated.id ? updated : v))
+          );
+        } else {
+          await saveVehicleToFirestore(updated);
+        }
+      }
     );
 
   const handleDeleteVehicle = (vehicleId: string): Promise<PersistResult> => {
     setInquiryList((prev) => prev.filter((v) => v.id !== vehicleId));
     setCompareIds((prev) => prev.filter((id) => id !== vehicleId));
-    return persistNextVehicles((prev) => prev.filter((v) => v.id !== vehicleId));
+    return persistNextVehicles(
+      (prev) => prev.filter((v) => v.id !== vehicleId),
+      async () => {
+        if (!cloudInitializedRef.current) {
+          await syncLocalInventoryToCloud(
+            vehiclesRef.current.filter((v) => v.id !== vehicleId)
+          );
+        } else {
+          await deleteVehicleFromFirestore(vehicleId);
+        }
+      }
+    );
   };
 
   const handleBulkDeleteVehicles = (vehicleIds: string[]): Promise<PersistResult> => {
     const idSet = new Set(vehicleIds);
     setInquiryList((prev) => prev.filter((v) => !idSet.has(v.id)));
     setCompareIds((prev) => prev.filter((id) => !idSet.has(id)));
-    return persistNextVehicles((prev) => prev.filter((v) => !idSet.has(v.id)));
+    return persistNextVehicles(
+      (prev) => prev.filter((v) => !idSet.has(v.id)),
+      async () => {
+        if (!cloudInitializedRef.current) {
+          await syncLocalInventoryToCloud(
+            vehiclesRef.current.filter((v) => !idSet.has(v.id))
+          );
+        } else {
+          await bulkDeleteVehiclesFromFirestore(vehicleIds);
+        }
+      }
+    );
   };
 
   const handleClearAllVehicles = (): Promise<PersistResult> => {
     setInquiryList([]);
     setCompareIds([]);
-    return persistNextVehicles(() => []);
+    return persistNextVehicles(
+      () => [],
+      () => clearAllVehiclesFromFirestore()
+    );
   };
 
   const handleUpdateQueryStatus = (
@@ -695,14 +889,23 @@ export default function App() {
           : q
       )
     );
+    if (isFirebaseAdminRef.current) {
+      void updateQueryInFirestore(queryId, status, adminNote).catch(() => {});
+    }
   };
 
   const handleDeleteQuery = (queryId: string) => {
     setQueries((prev) => prev.filter((q) => q.id !== queryId));
+    if (isFirebaseAdminRef.current) {
+      void deleteQueryFromFirestore(queryId).catch(() => {});
+    }
   };
 
   const handleClearAllQueries = () => {
     setQueries([]);
+    if (isFirebaseAdminRef.current) {
+      void clearAllQueriesFromFirestore().catch(() => {});
+    }
   };
 
   const handleResetFilters = () => {
@@ -723,7 +926,7 @@ export default function App() {
 
   const activeSingleVehicle =
     route.name === 'car'
-      ? vehicles.find((v) => v.id === route.vehicleId) ?? vehicles[0]
+      ? vehicles.find((v) => v.id === route.vehicleId) ?? null
       : null;
 
   return (
@@ -1244,6 +1447,39 @@ export default function App() {
           />
         )}
 
+        {route.name === 'car' && !activeSingleVehicle && (
+          <div className="max-w-xl mx-auto px-4 py-16">
+            <div className="bg-white border border-slate-200 rounded-xl p-8 text-center space-y-4">
+              {!cloudLoaded ? (
+                <>
+                  <h1 className="font-display text-lg font-bold text-slate-950">
+                    Loading Vehicle Specification...
+                  </h1>
+                  <p className="text-xs text-slate-500">
+                    Fetching live stock details and inspection sheet from Pjs Venture Japan database.
+                  </p>
+                </>
+              ) : (
+                <>
+                  <h1 className="font-display text-xl font-bold text-slate-950">
+                    Vehicle Listing Not Found
+                  </h1>
+                  <p className="text-sm text-slate-600">
+                    This vehicle may have been sold, cleared from stock, or not yet published to cloud inventory.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => navigate({ name: 'used-cars' })}
+                    className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-[#B91C1C] hover:bg-[#991B1B] rounded-lg cursor-pointer"
+                  >
+                    Browse Live Export Stock
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        )}
+
         {route.name === 'compare' && (
           <ComparePage
             vehicles={compareVehicles}
@@ -1278,9 +1514,12 @@ export default function App() {
                 initialChassis={selectedChassisForReport}
                 vehicles={vehicles}
                 customReports={chassisReports}
-                onAddChassisReport={(rep) =>
-                  setChassisReports((prev) => [rep, ...prev])
-                }
+                onAddChassisReport={(rep) => {
+                  setChassisReports((prev) => [rep, ...prev]);
+                  if (isFirebaseAdminRef.current) {
+                    void saveChassisReportToFirestore(rep).catch(() => {});
+                  }
+                }}
                 onNavigate={navigate}
                 onInspectVehicle={handleOpenVehicleSinglePage}
               />
@@ -1377,12 +1616,13 @@ export default function App() {
             vehicles={vehicles}
             queries={queries}
             blogPosts={blogPosts}
-            authToken={staffAuthToken}
+            firebaseUser={firebaseUser}
+            firebaseAuthReady={firebaseAuthReady}
+            isFirebaseAdmin={isFirebaseAdmin}
+            isSuperAdmin={isSuperAdmin}
+            cloudInitialized={cloudInitialized}
             currentUser={staffUser}
-            onAuthSessionChange={(token, user) => {
-              setStaffAuthToken(token);
-              setStaffUser(user);
-            }}
+            onSyncLocalToCloud={handleSyncLocalToCloud}
             onAddVehicle={handleAddVehicle}
             onUpdateVehicle={handleUpdateVehicle}
             onDeleteVehicle={handleDeleteVehicle}
@@ -1391,16 +1631,36 @@ export default function App() {
             onUpdateQueryStatus={handleUpdateQueryStatus}
             onDeleteQuery={handleDeleteQuery}
             onClearAllQueries={handleClearAllQueries}
-            onAddBlogPost={(post) => setBlogPosts((prev) => [post, ...prev])}
-            onUpdateBlogPost={(updated) =>
+            onAddBlogPost={(post) => {
+              hadCloudBlogsRef.current = true;
+              setBlogPosts((prev) => [post, ...prev]);
+              if (isFirebaseAdminRef.current) {
+                void saveBlogPostToFirestore(post).catch(() => {});
+              }
+            }}
+            onUpdateBlogPost={(updated) => {
+              hadCloudBlogsRef.current = true;
               setBlogPosts((prev) =>
                 prev.map((p) => (p.id === updated.id ? updated : p))
-              )
-            }
-            onDeleteBlogPost={(id) =>
-              setBlogPosts((prev) => prev.filter((p) => p.id !== id))
-            }
-            onClearAllBlogPosts={() => setBlogPosts([])}
+              );
+              if (isFirebaseAdminRef.current) {
+                void saveBlogPostToFirestore(updated).catch(() => {});
+              }
+            }}
+            onDeleteBlogPost={(id) => {
+              hadCloudBlogsRef.current = true;
+              setBlogPosts((prev) => prev.filter((p) => p.id !== id));
+              if (isFirebaseAdminRef.current) {
+                void deleteBlogPostFromFirestore(id).catch(() => {});
+              }
+            }}
+            onClearAllBlogPosts={() => {
+              hadCloudBlogsRef.current = true;
+              setBlogPosts([]);
+              if (isFirebaseAdminRef.current) {
+                void clearAllBlogPostsFromFirestore().catch(() => {});
+              }
+            }}
             onViewBlogPost={(post) =>
               navigate({ name: 'blog-post', slug: post.slug })
             }

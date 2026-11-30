@@ -12,6 +12,7 @@ import {
   ShieldCheck,
   X,
 } from 'lucide-react';
+import { fetchVehicleGalleryFromFirestore } from '../data/firebaseStore';
 import { calculateVehicleCif, DESTINATION_PORTS } from '../data/ports';
 import {
   DestinationPort,
@@ -72,10 +73,14 @@ export function VehicleSinglePage({
   onGoHome,
   onBackToStock,
 }: VehicleSinglePageProps) {
+  const [cloudGallery, setCloudGallery] = useState<string[] | null>(null);
+
   const gallery =
-    vehicle.galleryImages && vehicle.galleryImages.length > 0
-      ? vehicle.galleryImages
-      : [vehicle.imageUrl];
+    cloudGallery && cloudGallery.length > 0
+      ? cloudGallery
+      : vehicle.galleryImages && vehicle.galleryImages.length > 0
+        ? vehicle.galleryImages
+        : [vehicle.imageUrl];
 
   const [activePhotoIndex, setActivePhotoIndex] = useState(0);
   const [isLightboxOpen, setIsLightboxOpen] = useState(false);
@@ -95,6 +100,22 @@ export function VehicleSinglePage({
     setImgError(false);
     setIsLightboxOpen(false);
     setSubmittedQuery(null);
+    setCloudGallery(null);
+
+    let cancelled = false;
+    fetchVehicleGalleryFromFirestore(vehicle.id)
+      .then((photos) => {
+        if (!cancelled && photos.length > 0) {
+          setCloudGallery(photos);
+        }
+      })
+      .catch(() => {
+        // Fallback smoothly to cover/inline galleryImages if subcollection is absent
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, [vehicle.id]);
 
   const activePhotoUrl = gallery[activePhotoIndex] || vehicle.imageUrl;

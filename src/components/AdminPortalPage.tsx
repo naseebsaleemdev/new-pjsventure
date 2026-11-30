@@ -1,7 +1,14 @@
 import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+  type User,
+} from 'firebase/auth';
+import {
   Car,
   CheckCircle2,
+  CloudUpload,
   Copy,
   Edit3,
   ExternalLink,
@@ -9,6 +16,7 @@ import {
   FileText,
   ImagePlus,
   Inbox,
+  KeyRound,
   Lock,
   LogOut,
   Plus,
@@ -20,7 +28,24 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import {
+  addStaffInvite,
+  createEmployeeAccountWithPassword,
+  fetchCloudAdmins,
+  fetchStaffInvites,
+  removeCloudAdmin,
+  removeStaffInvite,
+  type CloudAdminRecord,
+  type StaffInviteRecord,
+} from '../data/firebaseStore';
 import { compressImageFile, PersistResult } from '../data/inventoryStorage';
+import {
+  auth,
+  FIREBASE_AUTH_PROVIDERS_URL,
+  googleProvider,
+  PRIMARY_ADMIN_EMAIL,
+  staffLoginIdToEmail,
+} from '../firebase';
 import {
   BlogCategory,
   BlogPost,
@@ -45,9 +70,13 @@ interface AdminPortalPageProps {
   vehicles: Vehicle[];
   queries: PortalQuery[];
   blogPosts: BlogPost[];
-  authToken: string | null;
+  firebaseUser: User | null;
+  firebaseAuthReady: boolean;
+  isFirebaseAdmin: boolean;
+  isSuperAdmin: boolean;
+  cloudInitialized: boolean;
   currentUser: StaffUser | null;
-  onAuthSessionChange: (token: string | null, user: StaffUser | null) => void;
+  onSyncLocalToCloud: () => Promise<PersistResult>;
   onAddVehicle: (vehicle: Vehicle) => Promise<PersistResult> | PersistResult;
   onUpdateVehicle: (vehicle: Vehicle) => Promise<PersistResult> | PersistResult;
   onDeleteVehicle: (vehicleId: string) => Promise<PersistResult> | PersistResult;
@@ -73,9 +102,13 @@ export function AdminPortalPage({
   vehicles,
   queries,
   blogPosts,
-  authToken,
+  firebaseUser,
+  firebaseAuthReady,
+  isFirebaseAdmin,
+  isSuperAdmin,
+  cloudInitialized,
   currentUser,
-  onAuthSessionChange,
+  onSyncLocalToCloud,
   onAddVehicle,
   onUpdateVehicle,
   onDeleteVehicle,
@@ -96,29 +129,37 @@ export function AdminPortalPage({
     'queries' | 'add-car' | 'inventory' | 'blog-posts' | 'users'
   >(initialTab);
 
-  // Staff Authentication & User Details State (Bearer token held strictly in App memory)
-  const [authLoading, setAuthLoading] = useState(true);
-  const [authStatus, setAuthStatus] = useState<{
-    initialized: boolean;
-    envPasscodeActive: boolean;
-  }>({ initialized: false, envPasscodeActive: false });
+  // Firebase Auth & Employee Login State
+  const [staffLoginId, setStaffLoginId] = useState('');
+  const [staffLoginPassword, setStaffLoginPassword] = useState('');
   const [authError, setAuthError] = useState<string | null>(null);
+  const [authNeedsEmailSetup, setAuthNeedsEmailSetup] = useState(false);
   const [authSubmitting, setAuthSubmitting] = useState(false);
+  const [copiedUid, setCopiedUid] = useState(false);
+  const [isSyncingCloud, setIsSyncingCloud] = useState(false);
+  const [cloudSyncError, setCloudSyncError] = useState<string | null>(null);
 
-  // Login / First-Run Claim Form State
-  const [loginName, setLoginName] = useState('');
-  const [loginEmail, setLoginEmail] = useState('');
-  const [loginDesk, setLoginDesk] = useState('Yokohama HQ');
-  const [loginPassword, setLoginPassword] = useState('');
-  const [loginConfirmPassword, setLoginConfirmPassword] = useState('');
-
-  // Staff Users Directory & Add New Staff User State
-  const [staffUsers, setStaffUsers] = useState<StaffUser[]>([]);
+  // Cloud Staff Registry & Employee Account Creation State
+  const [cloudAdmins, setCloudAdmins] = useState<CloudAdminRecord[]>([]);
+  const [staffInvites, setStaffInvites] = useState<StaffInviteRecord[]>([]);
+  const [userProvisionMode, setUserProvisionMode] = useState<'gmail' | 'username'>('gmail');
   const [newUserName, setNewUserName] = useState('');
+  const [newUserUsername, setNewUserUsername] = useState('');
+  const [newUserDesk, setNewUserDesk] = useState('Yokohama Export Desk');
+  const [newUserPassword, setNewUserPassword] = useState('');
   const [newUserEmail, setNewUserEmail] = useState('');
   const [newUserRole, setNewUserRole] = useState<StaffRole>('Export Coordinator');
-  const [newUserDesk, setNewUserDesk] = useState('Yokohama Export Yard');
-  const [newUserPassword, setNewUserPassword] = useState('');
+  const [creatingEmployee, setCreatingEmployee] = useState(false);
+  const [needsEmailProviderSetup, setNeedsEmailProviderSetup] = useState(false);
+  const [createdEmployeeCard, setCreatedEmployeeCard] = useState<{
+    mode: 'gmail' | 'username';
+    fullName: string;
+    loginId: string;
+    password?: string;
+    role: StaffRole;
+    portDesk: string;
+  } | null>(null);
+  const [copiedCreds, setCopiedCreds] = useState(false);
   const [userNotice, setUserNotice] = useState<string | null>(null);
   const [userError, setUserError] = useState<string | null>(null);
 
@@ -239,218 +280,232 @@ export function AdminPortalPage({
     filteredQueries[0] ||
     null;
 
-  const safeJson = async (res: Response) => {
-    const ct = res.headers.get('content-type') || '';
-    if (!ct.includes('application/json')) return null;
-    try {
-      return await res.json();
-    } catch {
-      return null;
-    }
-  };
-
   useEffect(() => {
+    if (!isFirebaseAdmin || !isSuperAdmin) {
+      setCloudAdmins([]);
+      setStaffInvites([]);
+      return;
+    }
     let cancelled = false;
-    (async () => {
-      try {
-        const res = await fetch('/api/admin/auth-status');
-        const data = await safeJson(res);
-        if (res.ok && data && !cancelled) {
-          setAuthStatus({
-            initialized: Boolean(data.initialized),
-            envPasscodeActive: Boolean(data.envPasscodeActive),
-          });
+    Promise.all([fetchCloudAdmins(), fetchStaffInvites()])
+      .then(([adminsList, invitesList]) => {
+        if (!cancelled) {
+          setCloudAdmins(adminsList);
+          setStaffInvites(invitesList);
         }
-      } catch {
-        // Ignore network error during initial status probe
-      } finally {
-        if (!cancelled) setAuthLoading(false);
-      }
-    })();
+      })
+      .catch(() => {
+        // Primary super admin remains active even if registries are empty
+      });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [isFirebaseAdmin, isSuperAdmin]);
 
-  const loadStaffUsers = async (token: string) => {
-    try {
-      const res = await fetch('/api/admin/users', {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      const data = await safeJson(res);
-      if (res.ok && data && Array.isArray(data.users)) {
-        setStaffUsers(data.users);
-      }
-    } catch {
-      // Ignore fetch failure
-    }
-  };
-
-  useEffect(() => {
-    if (authToken) {
-      loadStaffUsers(authToken);
-    }
-  }, [authToken]);
-
-  const handleFirstRunClaim = async (e: FormEvent) => {
+  const handleEmployeePasswordLogin = async (e: FormEvent) => {
     e.preventDefault();
+    if (!staffLoginId.trim() || !staffLoginPassword) return;
     setAuthError(null);
-    if (loginPassword !== loginConfirmPassword) {
-      setAuthError('Passwords do not match.');
-      return;
-    }
+    setAuthNeedsEmailSetup(false);
     setAuthSubmitting(true);
     try {
-      const res = await fetch('/api/admin/bootstrap', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          fullName: loginName,
-          email: loginEmail,
-          portDesk: loginDesk,
-          password: loginPassword,
-        }),
-      });
-      const data = await safeJson(res);
-      if (!res.ok || !data?.token) {
+      const loginEmail = staffLoginIdToEmail(staffLoginId);
+      await signInWithEmailAndPassword(auth, loginEmail, staffLoginPassword);
+      setStaffLoginPassword('');
+    } catch (err) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code)
+          : '';
+      if (
+        code === 'auth/operation-not-allowed' ||
+        code === 'auth/configuration-not-found'
+      ) {
+        setAuthNeedsEmailSetup(true);
         setAuthError(
-          data?.error ||
-            `Staff API error (HTTP ${res.status}). Please redeploy and retry.`
+          'Username/Password login is not turned on yet in Firebase Console. If your employee has a Gmail account, sign in with Google below as Store Owner first and authorize their Gmail in User Details — or enable Email/Password once in Firebase Console.'
         );
-        return;
+      } else if (
+        code === 'auth/invalid-credential' ||
+        code === 'auth/wrong-password' ||
+        code === 'auth/user-not-found'
+      ) {
+        setAuthError('Invalid Staff Username or Password.');
+      } else {
+        setAuthError(
+          err instanceof Error ? err.message : 'Unable to sign in with staff credentials.'
+        );
       }
-      onAuthSessionChange(data.token, data.user);
-      setAuthStatus((prev) => ({ ...prev, initialized: true }));
-      setLoginPassword('');
-      setLoginConfirmPassword('');
-    } catch {
-      setAuthError('Network error while creating admin account.');
     } finally {
       setAuthSubmitting(false);
     }
   };
 
-  const handleStaffLogin = async (e: FormEvent) => {
-    e.preventDefault();
+  const handleGoogleSignIn = async () => {
     setAuthError(null);
+    setAuthNeedsEmailSetup(false);
     setAuthSubmitting(true);
     try {
-      const res = await fetch('/api/admin/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          email: loginEmail,
-          password: loginPassword,
-        }),
-      });
-      const data = await safeJson(res);
-      if (!res.ok || !data?.token) {
-        setAuthError(
-          data?.error ||
-            'Invalid credentials or staff API endpoint unavailable.'
-        );
-        return;
-      }
-      onAuthSessionChange(data.token, data.user);
-      setLoginPassword('');
-    } catch {
-      setAuthError('Network error while signing in.');
+      await signInWithPopup(auth, googleProvider);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Google Sign-In cancelled or blocked.';
+      setAuthError(msg);
     } finally {
       setAuthSubmitting(false);
     }
   };
 
   const handleSignOut = async () => {
-    if (authToken) {
-      try {
-        await fetch('/api/admin/logout', {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${authToken}` },
-        });
-      } catch {
-        // Ignore logout failure
-      }
-    }
-    onAuthSessionChange(null, null);
-    setStaffUsers([]);
-  };
-
-  const handleCreateStaffUser = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!authToken) return;
-    setUserError(null);
-    setUserNotice(null);
     try {
-      const res = await fetch('/api/admin/users', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${authToken}`,
-        },
-        body: JSON.stringify({
-          fullName: newUserName,
-          email: newUserEmail,
-          role: newUserRole,
-          portDesk: newUserDesk,
-          password: newUserPassword,
-        }),
-      });
-      const data = await safeJson(res);
-      if (!res.ok || !data?.user) {
-        setUserError(data?.error || 'Failed to add staff user.');
-        return;
-      }
-      setStaffUsers((prev) => [data.user, ...prev]);
-      setUserNotice(`Created staff user account for ${data.user.fullName} (${data.user.email}).`);
-      setNewUserName('');
-      setNewUserEmail('');
-      setNewUserPassword('');
+      await signOut(auth);
     } catch {
-      setUserError('Network error while creating staff user.');
+      // Ignore sign-out errors
     }
+    setCloudAdmins([]);
+    setStaffInvites([]);
+    setCreatedEmployeeCard(null);
   };
 
-  const handleToggleUserActive = async (target: StaffUser) => {
-    if (!authToken) return;
-    setUserError(null);
+  const handlePublishLocalInventoryToCloud = async () => {
+    if (isSyncingCloud) return;
+    setCloudSyncError(null);
+    setIsSyncingCloud(true);
     try {
-      const res = await fetch(`/api/admin/users/${target.id}`, {
-        method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${authToken}`,
-        },
-        body: JSON.stringify({ active: !target.active }),
-      });
-      const data = await safeJson(res);
-      if (res.ok && data?.user) {
-        setStaffUsers((prev) =>
-          prev.map((u) => (u.id === data.user.id ? data.user : u))
+      const res = await onSyncLocalToCloud();
+      if (res.savedToServer) {
+        setActionToast(
+          `Published ${vehicles.length} vehicle(s) live to Firestore cloud database for all public visitors.`
         );
       } else {
-        setUserError(data?.error || 'Could not update user status.');
+        setCloudSyncError(res.error || 'Could not publish inventory to Firestore.');
       }
-    } catch {
-      setUserError('Network error while updating user.');
+    } catch (err) {
+      setCloudSyncError(
+        err instanceof Error ? err.message : 'Cloud sync failed.'
+      );
+    } finally {
+      setIsSyncingCloud(false);
     }
   };
 
-  const handleDeleteStaffUser = async (userId: string) => {
-    if (!authToken) return;
+  const handleCreateEmployeeWithPassword = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!isSuperAdmin || creatingEmployee) return;
+    setUserError(null);
+    setUserNotice(null);
+    setNeedsEmailProviderSetup(false);
+    setCreatingEmployee(true);
+    try {
+      const created = await createEmployeeAccountWithPassword({
+        fullName: newUserName,
+        username: newUserUsername,
+        password: newUserPassword,
+        role: newUserRole,
+        portDesk: newUserDesk,
+      });
+      const updated = await fetchCloudAdmins();
+      setCloudAdmins(updated);
+      setCreatedEmployeeCard({
+        mode: 'username',
+        fullName: created.fullName,
+        loginId: created.username || newUserUsername.trim().toLowerCase(),
+        password: newUserPassword,
+        role: created.role,
+        portDesk: created.portDesk || newUserDesk,
+      });
+      setUserNotice(
+        `Created standalone employee login "${created.username}" for ${created.fullName}.`
+      );
+      setNewUserName('');
+      setNewUserUsername('');
+      setNewUserPassword('');
+    } catch (err) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code)
+          : '';
+      if (
+        code === 'auth/operation-not-allowed' ||
+        code === 'auth/configuration-not-found'
+      ) {
+        setNeedsEmailProviderSetup(true);
+        setUserError(
+          'To create Username + Password employee accounts, enable "Email/Password" once in Firebase Authentication -> Sign-in method, or switch to the "Employee Own Gmail (Instant)" tab.'
+        );
+      } else if (code === 'auth/email-already-in-use') {
+        setUserError(
+          'That Staff Username already exists. Choose a different username (e.g. ali.desk2).'
+        );
+      } else {
+        setUserError(
+          err instanceof Error ? err.message : 'Failed to create employee account.'
+        );
+      }
+    } finally {
+      setCreatingEmployee(false);
+    }
+  };
+
+  const handleAuthorizeEmployeeEmail = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!isSuperAdmin || creatingEmployee) return;
+    setUserError(null);
+    setUserNotice(null);
+    setNeedsEmailProviderSetup(false);
+    setCreatingEmployee(true);
+    try {
+      const created = await addStaffInvite({
+        email: newUserEmail,
+        fullName: newUserName,
+        role: newUserRole,
+        portDesk: newUserDesk,
+      });
+      const updatedInvites = await fetchStaffInvites();
+      setStaffInvites(updatedInvites);
+      setCreatedEmployeeCard({
+        mode: 'gmail',
+        fullName: created.fullName,
+        loginId: created.email,
+        role: created.role,
+        portDesk: created.portDesk || newUserDesk,
+      });
+      setUserNotice(
+        `Authorized ${created.fullName} (${created.email}). They can now click "Sign in with Google" using their own Gmail.`
+      );
+      setNewUserName('');
+      setNewUserEmail('');
+    } catch (err) {
+      setUserError(
+        err instanceof Error ? err.message : 'Failed to authorize employee Gmail.'
+      );
+    } finally {
+      setCreatingEmployee(false);
+    }
+  };
+
+  const handleDeleteCloudAdmin = async (adminUid: string) => {
+    if (!isSuperAdmin || adminUid === firebaseUser?.uid) return;
     setUserError(null);
     try {
-      const res = await fetch(`/api/admin/users/${userId}`, {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${authToken}` },
-      });
-      const data = await safeJson(res);
-      if (res.ok) {
-        setStaffUsers((prev) => prev.filter((u) => u.id !== userId));
-      } else {
-        setUserError(data?.error || 'Could not delete user.');
-      }
-    } catch {
-      setUserError('Network error while deleting user.');
+      await removeCloudAdmin(adminUid);
+      setCloudAdmins((prev) => prev.filter((u) => u.uid !== adminUid));
+    } catch (err) {
+      setUserError(
+        err instanceof Error ? err.message : 'Could not remove employee access.'
+      );
+    }
+  };
+
+  const handleDeleteStaffInvite = async (inviteId: string) => {
+    if (!isSuperAdmin) return;
+    setUserError(null);
+    try {
+      await removeStaffInvite(inviteId);
+      setStaffInvites((prev) => prev.filter((i) => i.id !== inviteId));
+    } catch (err) {
+      setUserError(
+        err instanceof Error ? err.message : 'Could not revoke employee invitation.'
+      );
     }
   };
 
@@ -712,7 +767,7 @@ export function AdminPortalPage({
     }
   };
 
-  if (authLoading) {
+  if (!firebaseAuthReady) {
     return (
       <div className="max-w-md mx-auto px-4 py-20 text-center">
         <div className="bg-white border border-slate-200 rounded-xl p-8 text-sm text-slate-600">
@@ -722,8 +777,7 @@ export function AdminPortalPage({
     );
   }
 
-  if (!authToken || !currentUser) {
-    const isFirstRunSetup = !authStatus.initialized && !authStatus.envPasscodeActive;
+  if (!firebaseUser || !isFirebaseAdmin || !currentUser) {
     return (
       <div className="max-w-lg mx-auto px-4 py-12">
         <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-sm">
@@ -734,101 +788,67 @@ export function AdminPortalPage({
                 Pjs Venture Staff Portal · /staff-portal
               </p>
               <h1 className="font-display text-lg font-bold">
-                {isFirstRunSetup
-                  ? 'Initial Admin Account Setup'
+                {firebaseUser && !isFirebaseAdmin
+                  ? 'Account Not Authorized'
                   : 'Staff Portal Sign In'}
               </h1>
             </div>
           </div>
 
-          <div className="p-6 space-y-4">
-            <p className="text-xs text-slate-600 leading-relaxed">
-              {isFirstRunSetup
-                ? 'Set up your primary Super Admin user details to secure this operations portal. Once saved, you can add additional staff accounts inside User Details.'
-                : 'Sign in with your Pjs Venture staff email and password to manage vehicles, inquiries, VIN reports, blog posts, and staff accounts.'}
-            </p>
-
+          <div className="p-6 space-y-5">
             {authError && (
-              <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-xs font-semibold text-[#B91C1C]">
-                {authError}
+              <div className="p-3.5 bg-red-50 border border-red-200 rounded-lg text-xs text-[#B91C1C] leading-relaxed space-y-2">
+                <p className="font-semibold">{authError}</p>
+                {authNeedsEmailSetup && (
+                  <p className="text-slate-800">
+                    To turn on Username + Password login:{' '}
+                    <a
+                      href={FIREBASE_AUTH_PROVIDERS_URL}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-semibold text-[#B91C1C] underline inline-flex items-center gap-1"
+                    >
+                      <span>Open Firebase Sign-in Providers</span>
+                      <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                    </a>{' '}
+                    → click <strong>Add new provider</strong> → enable <strong>Email/Password</strong>.
+                  </p>
+                )}
               </div>
             )}
 
-            {isFirstRunSetup ? (
-              <form onSubmit={handleFirstRunClaim} className="space-y-3.5 text-xs">
-                <div>
-                  <label htmlFor="setup-name" className="block font-semibold text-slate-700 mb-1">
-                    Admin Full Name *
-                  </label>
-                  <input
-                    id="setup-name"
-                    type="text"
-                    required
-                    value={loginName}
-                    onChange={(e) => setLoginName(e.target.value)}
-                    placeholder="e.g. Tariq Mahmood"
-                    className="w-full px-3 py-2 bg-[#F8F9FA] border border-slate-300 rounded-lg"
-                  />
+            {firebaseUser && !isFirebaseAdmin ? (
+              <div className="space-y-4 text-xs">
+                <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-lg text-amber-950 space-y-1.5">
+                  <p className="font-semibold">
+                    Signed in as {firebaseUser.email || firebaseUser.uid}, which is not listed as an active staff account.
+                  </p>
+                  <p className="text-amber-900">
+                    Ask the Store Owner to authorize your email ({firebaseUser.email || firebaseUser.uid}) inside User Details, or sign in with an assigned Staff Username &amp; Password.
+                  </p>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label htmlFor="setup-email" className="block font-semibold text-slate-700 mb-1">
-                      Admin Email *
-                    </label>
-                    <input
-                      id="setup-email"
-                      type="email"
-                      required
-                      value={loginEmail}
-                      onChange={(e) => setLoginEmail(e.target.value)}
-                      placeholder="admin@pjsventure.jp"
-                      className="w-full px-3 py-2 bg-[#F8F9FA] border border-slate-300 rounded-lg"
-                    />
+
+                <div className="p-3 bg-[#F8F9FA] border border-slate-200 rounded-lg flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <span className="block text-[11px] text-slate-500">Your Account Identifier</span>
+                    <span className="font-mono font-semibold text-slate-900 truncate block">
+                      {firebaseUser.email || firebaseUser.uid}
+                    </span>
                   </div>
-                  <div>
-                    <label htmlFor="setup-desk" className="block font-semibold text-slate-700 mb-1">
-                      Office / Port Desk
-                    </label>
-                    <input
-                      id="setup-desk"
-                      type="text"
-                      value={loginDesk}
-                      onChange={(e) => setLoginDesk(e.target.value)}
-                      className="w-full px-3 py-2 bg-[#F8F9FA] border border-slate-300 rounded-lg"
-                    />
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(firebaseUser.email || firebaseUser.uid);
+                      setCopiedUid(true);
+                      setTimeout(() => setCopiedUid(false), 2000);
+                    }}
+                    className="px-2.5 py-1.5 font-semibold bg-white border border-slate-300 hover:bg-slate-50 rounded text-slate-800 shrink-0 cursor-pointer"
+                  >
+                    {copiedUid ? 'Copied' : 'Copy'}
+                  </button>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label htmlFor="setup-pass" className="block font-semibold text-slate-700 mb-1">
-                      Password (6+ chars) *
-                    </label>
-                    <input
-                      id="setup-pass"
-                      type="password"
-                      required
-                      minLength={6}
-                      value={loginPassword}
-                      onChange={(e) => setLoginPassword(e.target.value)}
-                      className="w-full px-3 py-2 bg-[#F8F9FA] border border-slate-300 rounded-lg"
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="setup-confirm" className="block font-semibold text-slate-700 mb-1">
-                      Confirm Password *
-                    </label>
-                    <input
-                      id="setup-confirm"
-                      type="password"
-                      required
-                      minLength={6}
-                      value={loginConfirmPassword}
-                      onChange={(e) => setLoginConfirmPassword(e.target.value)}
-                      className="w-full px-3 py-2 bg-[#F8F9FA] border border-slate-300 rounded-lg"
-                    />
-                  </div>
-                </div>
-                <div className="pt-1 flex items-center justify-between gap-3">
+
+                <div className="flex items-center justify-between gap-3 pt-1">
                   <button
                     type="button"
                     onClick={onBackToStorefront}
@@ -837,60 +857,96 @@ export function AdminPortalPage({
                     Back to Storefront
                   </button>
                   <button
-                    type="submit"
-                    disabled={authSubmitting}
-                    className="px-5 py-2.5 font-semibold text-white bg-[#B91C1C] hover:bg-[#991B1B] rounded-lg cursor-pointer disabled:opacity-60"
+                    type="button"
+                    onClick={handleSignOut}
+                    className="px-4 py-2.5 font-semibold text-white bg-[#B91C1C] hover:bg-[#991B1B] rounded-lg cursor-pointer"
                   >
-                    {authSubmitting ? 'Creating Account...' : 'Create Admin Account & Enter'}
+                    Sign Out &amp; Try Another Account
                   </button>
                 </div>
-              </form>
+              </div>
             ) : (
-              <form onSubmit={handleStaffLogin} className="space-y-3.5 text-xs">
-                <div>
-                  <label htmlFor="login-email" className="block font-semibold text-slate-700 mb-1">
-                    Staff Email *
-                  </label>
-                  <input
-                    id="login-email"
-                    type="email"
-                    required={!authStatus.envPasscodeActive}
-                    value={loginEmail}
-                    onChange={(e) => setLoginEmail(e.target.value)}
-                    placeholder="staff@pjsventure.jp"
-                    className="w-full px-3 py-2 bg-[#F8F9FA] border border-slate-300 rounded-lg"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="login-pass" className="block font-semibold text-slate-700 mb-1">
-                    Password *
-                  </label>
-                  <input
-                    id="login-pass"
-                    type="password"
-                    required
-                    value={loginPassword}
-                    onChange={(e) => setLoginPassword(e.target.value)}
-                    className="w-full px-3 py-2 bg-[#F8F9FA] border border-slate-300 rounded-lg"
-                  />
-                </div>
-                <div className="pt-1 flex items-center justify-between gap-3">
+              <>
+                {/* Primary Google Sign-In for Store Owner OR Authorized Employee Gmail */}
+                <div className="p-4 bg-[#F8F9FA] border border-slate-200 rounded-xl space-y-2.5 text-xs">
+                  <p className="font-semibold text-slate-900">
+                    Store Owner or Authorized Employee Gmail
+                  </p>
+                  <p className="text-slate-600 leading-relaxed">
+                    Sign in directly with your own Google account — employees only access the export portal, never the owner&apos;s personal Gmail.
+                  </p>
                   <button
                     type="button"
-                    onClick={onBackToStorefront}
-                    className="px-4 py-2 font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
-                  >
-                    Back to Storefront
-                  </button>
-                  <button
-                    type="submit"
+                    onClick={handleGoogleSignIn}
                     disabled={authSubmitting}
-                    className="px-5 py-2.5 font-semibold text-white bg-[#B91C1C] hover:bg-[#991B1B] rounded-lg cursor-pointer disabled:opacity-60"
+                    className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 font-semibold text-white bg-[#0F172A] hover:bg-slate-800 rounded-lg cursor-pointer disabled:opacity-60"
                   >
-                    {authSubmitting ? 'Signing In...' : 'Sign In to Staff Portal'}
+                    <ShieldCheck className="w-4 h-4 text-[#B91C1C]" aria-hidden="true" />
+                    <span>
+                      {authSubmitting ? 'Connecting...' : 'Sign in with Google'}
+                    </span>
                   </button>
                 </div>
-              </form>
+
+                {/* Divider */}
+                <div className="relative flex items-center py-1">
+                  <div className="flex-grow border-t border-slate-200" />
+                  <span className="shrink mx-3 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                    Or Staff Username &amp; Password
+                  </span>
+                  <div className="flex-grow border-t border-slate-200" />
+                </div>
+
+                <form onSubmit={handleEmployeePasswordLogin} className="space-y-3.5 text-xs">
+                  <div>
+                    <label htmlFor="staff-login-id" className="block font-semibold text-slate-700 mb-1">
+                      Employee Username / Staff ID *
+                    </label>
+                    <input
+                      id="staff-login-id"
+                      type="text"
+                      required
+                      value={staffLoginId}
+                      onChange={(e) => setStaffLoginId(e.target.value)}
+                      placeholder="e.g. ali.export"
+                      className="w-full px-3 py-2 bg-[#F8F9FA] border border-slate-300 rounded-lg focus:outline-none focus:border-[#B91C1C]"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="staff-login-pass" className="block font-semibold text-slate-700 mb-1">
+                      Password *
+                    </label>
+                    <input
+                      id="staff-login-pass"
+                      type="password"
+                      required
+                      value={staffLoginPassword}
+                      onChange={(e) => setStaffLoginPassword(e.target.value)}
+                      placeholder="Enter assigned staff password"
+                      className="w-full px-3 py-2 bg-[#F8F9FA] border border-slate-300 rounded-lg focus:outline-none focus:border-[#B91C1C]"
+                    />
+                  </div>
+                  <div className="pt-1 flex flex-wrap items-center justify-between gap-3">
+                    <button
+                      type="button"
+                      onClick={onBackToStorefront}
+                      className="px-4 py-2 font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
+                    >
+                      Back to Storefront
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={authSubmitting}
+                      className="inline-flex items-center gap-2 px-5 py-2.5 font-semibold text-white bg-[#B91C1C] hover:bg-[#991B1B] rounded-lg cursor-pointer disabled:opacity-60"
+                    >
+                      <KeyRound className="w-4 h-4" aria-hidden="true" />
+                      <span>
+                        {authSubmitting ? 'Signing In...' : 'Staff Sign In'}
+                      </span>
+                    </button>
+                  </div>
+                </form>
+              </>
             )}
           </div>
         </div>
@@ -994,11 +1050,23 @@ export function AdminPortalPage({
             Pjs Venture Export Operations Console
           </h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            Signed in as <strong className="text-slate-800">{currentUser.fullName}</strong> ({currentUser.role} · {currentUser.portDesk})
+            Signed in as <strong className="text-slate-800">{currentUser.fullName}</strong> ({currentUser.email}) ·{' '}
+            <span className={cloudInitialized ? 'text-emerald-700 font-semibold' : 'text-amber-700 font-semibold'}>
+              {cloudInitialized ? 'Cloud Live Sync Active' : 'Cloud Sync Pending'}
+            </span>
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={handlePublishLocalInventoryToCloud}
+            disabled={isSyncingCloud}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-lg transition-colors whitespace-nowrap cursor-pointer disabled:opacity-60"
+          >
+            <CloudUpload className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>{isSyncingCloud ? 'Publishing...' : 'Sync Stock to Cloud'}</span>
+          </button>
           <button
             type="button"
             onClick={handleCopyAdminUrl}
@@ -1032,6 +1100,38 @@ export function AdminPortalPage({
           </button>
         </div>
       </div>
+
+      {/* First-Time Cloud Sync Callout Banner */}
+      {!cloudInitialized && (
+        <div className="mb-6 bg-amber-50 border border-amber-300 rounded-xl p-4 flex flex-wrap items-center justify-between gap-4 text-xs">
+          <div className="space-y-1 max-w-2xl">
+            <p className="font-display font-bold text-amber-950 text-sm">
+              Publish Your Inventory Globally to Public Visitors
+            </p>
+            <p className="text-amber-900 leading-relaxed">
+              Your browser currently holds <strong>{vehicles.length}</strong> vehicle(s). Click{' '}
+              <strong>Publish Current Stock to Cloud</strong> once so all non-logged-in visitors on{' '}
+              <span className="font-mono">new-pjsventure.vercel.app</span> immediately see your exact inventory and deleted demo stock stays removed globally.
+            </p>
+            {cloudSyncError && (
+              <p className="font-semibold text-[#B91C1C] pt-1">{cloudSyncError}</p>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={handlePublishLocalInventoryToCloud}
+            disabled={isSyncingCloud}
+            className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-[#B91C1C] hover:bg-[#991B1B] rounded-lg cursor-pointer shrink-0 disabled:opacity-60"
+          >
+            <CloudUpload className="w-4 h-4" aria-hidden="true" />
+            <span>
+              {isSyncingCloud
+                ? 'Publishing to Cloud...'
+                : 'Publish Current Stock to Cloud'}
+            </span>
+          </button>
+        </div>
+      )}
 
       {/* Workspace Split: Sidebar Navigation (240px) + Main Content */}
       <div className="flex flex-col lg:flex-row gap-6 items-start">
@@ -1123,7 +1223,7 @@ export function AdminPortalPage({
                 <span>User Details</span>
               </span>
               <span className="font-mono text-xs tabular-nums">
-                {staffUsers.length || 1}
+                {isSuperAdmin ? cloudAdmins.length + 1 : 1}
               </span>
             </button>
           </nav>
@@ -2881,7 +2981,7 @@ export function AdminPortalPage({
             </div>
           )}
 
-          {/* TAB 6: STAFF USER DETAILS & ACCOUNTS */}
+          {/* TAB 6: STAFF USER DETAILS & CLOUD ADMIN REGISTRY */}
           {activeTab === 'users' && (
             <div className="space-y-6">
               {/* Signed-In User Detail Card */}
@@ -2906,8 +3006,8 @@ export function AdminPortalPage({
                     </dd>
                   </div>
                   <div className="p-3.5 bg-[#F8F9FA] border border-slate-200 rounded-lg">
-                    <dt className="text-slate-500">Staff Email</dt>
-                    <dd className="font-mono font-semibold text-slate-950 mt-0.5">
+                    <dt className="text-slate-500">Login ID / Account</dt>
+                    <dd className="font-mono font-semibold text-slate-950 mt-0.5 break-all">
                       {currentUser.email}
                     </dd>
                   </div>
@@ -2918,192 +3018,414 @@ export function AdminPortalPage({
                     </dd>
                   </div>
                   <div className="p-3.5 bg-[#F8F9FA] border border-slate-200 rounded-lg">
-                    <dt className="text-slate-500">Assigned Office / Desk</dt>
-                    <dd className="font-semibold text-slate-950 mt-0.5">
+                    <dt className="text-slate-500">Assigned Desk</dt>
+                    <dd className="font-semibold text-slate-900 mt-0.5 truncate">
                       {currentUser.portDesk}
                     </dd>
                   </div>
                 </dl>
               </div>
 
-              {/* Add New Staff User Detail Form */}
-              <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
-                <div className="flex items-center gap-2 pb-3 border-b border-slate-200">
-                  <UserPlus className="w-5 h-5 text-slate-900" aria-hidden="true" />
-                  <div>
-                    <h2 className="font-display text-lg font-bold text-slate-950">
-                      Create New Staff User Detail
-                    </h2>
-                    <p className="text-xs text-slate-500">
-                      Provision portal credentials for export coordinators, port desks, or blog editors.
-                    </p>
-                  </div>
-                </div>
+              {isSuperAdmin ? (
+                <>
+                  {/* Create Employee Account Without Sharing Owner Email */}
+                  <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-200">
+                      <div className="flex items-center gap-2">
+                        <UserPlus className="w-5 h-5 text-slate-900" aria-hidden="true" />
+                        <div>
+                          <h2 className="font-display text-lg font-bold text-slate-950">
+                            Authorize Employee Portal Login (No Owner Email Shared)
+                          </h2>
+                          <p className="text-xs text-slate-500">
+                            Authorize your employee&apos;s own Gmail instantly or generate a standalone Staff Username &amp; Password — they never receive your Gmail access.
+                          </p>
+                        </div>
+                      </div>
 
-                {userNotice && (
-                  <div className="p-3 bg-[#F8F9FA] border border-emerald-200 rounded-lg text-xs text-emerald-800 font-semibold flex items-center gap-2">
-                    <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
-                    <span>{userNotice}</span>
-                  </div>
-                )}
-                {userError && (
-                  <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-[#B91C1C] font-semibold">
-                    {userError}
-                  </div>
-                )}
+                      <div className="flex items-center p-0.5 bg-slate-100 border border-slate-200 rounded-lg text-xs">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setUserProvisionMode('gmail');
+                            setUserError(null);
+                            setNeedsEmailProviderSetup(false);
+                          }}
+                          className={`px-3 py-1.5 font-semibold rounded-md cursor-pointer ${
+                            userProvisionMode === 'gmail'
+                              ? 'bg-white text-slate-950 shadow-xs'
+                              : 'text-slate-600'
+                          }`}
+                        >
+                          Employee Own Gmail (Instant)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setUserProvisionMode('username');
+                            setUserError(null);
+                            setNeedsEmailProviderSetup(false);
+                          }}
+                          className={`px-3 py-1.5 font-semibold rounded-md cursor-pointer ${
+                            userProvisionMode === 'username'
+                              ? 'bg-white text-slate-950 shadow-xs'
+                              : 'text-slate-600'
+                          }`}
+                        >
+                          Staff Username + Password
+                        </button>
+                      </div>
+                    </div>
 
-                <form
-                  onSubmit={handleCreateStaffUser}
-                  className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs"
-                >
-                  <div>
-                    <label htmlFor="nu-name" className="block font-semibold text-slate-700 mb-1">
-                      Full Name *
-                    </label>
-                    <input
-                      id="nu-name"
-                      type="text"
-                      required
-                      value={newUserName}
-                      onChange={(e) => setNewUserName(e.target.value)}
-                      placeholder="e.g. Kenji Sato"
-                      className="w-full px-3 py-2 bg-[#F8F9FA] border border-slate-300 rounded-lg"
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="nu-email" className="block font-semibold text-slate-700 mb-1">
-                      Staff Email *
-                    </label>
-                    <input
-                      id="nu-email"
-                      type="email"
-                      required
-                      value={newUserEmail}
-                      onChange={(e) => setNewUserEmail(e.target.value)}
-                      placeholder="kenji@pjsventure.jp"
-                      className="w-full px-3 py-2 bg-[#F8F9FA] border border-slate-300 rounded-lg"
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="nu-role" className="block font-semibold text-slate-700 mb-1">
-                      Role
-                    </label>
-                    <select
-                      id="nu-role"
-                      value={newUserRole}
-                      onChange={(e) => setNewUserRole(e.target.value as StaffRole)}
-                      className="w-full px-3 py-2 bg-[#F8F9FA] border border-slate-300 rounded-lg"
-                    >
-                      <option value="Super Admin">Super Admin</option>
-                      <option value="Export Coordinator">Export Coordinator</option>
-                      <option value="Blog Editor">Blog Editor</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label htmlFor="nu-desk" className="block font-semibold text-slate-700 mb-1">
-                      Port Desk
-                    </label>
-                    <input
-                      id="nu-desk"
-                      type="text"
-                      value={newUserDesk}
-                      onChange={(e) => setNewUserDesk(e.target.value)}
-                      className="w-full px-3 py-2 bg-[#F8F9FA] border border-slate-300 rounded-lg"
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="nu-pass" className="block font-semibold text-slate-700 mb-1">
-                      Password (6+ chars) *
-                    </label>
-                    <input
-                      id="nu-pass"
-                      type="password"
-                      required
-                      minLength={6}
-                      value={newUserPassword}
-                      onChange={(e) => setNewUserPassword(e.target.value)}
-                      className="w-full px-3 py-2 bg-[#F8F9FA] border border-slate-300 rounded-lg"
-                    />
-                  </div>
-                  <div className="sm:col-span-2 lg:col-span-5 flex justify-end pt-1">
-                    <button
-                      type="submit"
-                      className="px-5 py-2.5 font-semibold text-white bg-[#B91C1C] hover:bg-[#991B1B] rounded-lg cursor-pointer"
-                    >
-                      Add Staff User Account
-                    </button>
-                  </div>
-                </form>
-              </div>
+                    {userNotice && (
+                      <div className="p-3 bg-[#F8F9FA] border border-emerald-200 rounded-lg text-xs text-emerald-800 font-semibold flex items-center gap-2">
+                        <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                        <span>{userNotice}</span>
+                      </div>
+                    )}
 
-              {/* Staff Accounts Table */}
-              <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-                <div className="px-5 py-4 border-b border-slate-200">
-                  <h3 className="font-display text-base font-bold text-slate-950">
-                    Registered Staff Users ({staffUsers.length})
-                  </h3>
-                </div>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse text-xs">
-                    <thead>
-                      <tr className="bg-[#F8F9FA] border-b border-slate-200 text-slate-600">
-                        <th className="py-3 px-4 font-semibold">Name</th>
-                        <th className="py-3 px-4 font-semibold">Email</th>
-                        <th className="py-3 px-4 font-semibold">Role</th>
-                        <th className="py-3 px-4 font-semibold">Port Desk</th>
-                        <th className="py-3 px-4 font-semibold">Status</th>
-                        <th className="py-3 px-4 font-semibold text-right">Actions</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-200">
-                      {staffUsers.map((u) => (
-                        <tr key={u.id} className="hover:bg-slate-50">
-                          <td className="py-3 px-4 font-semibold text-slate-950 whitespace-nowrap">
-                            {u.fullName}
-                          </td>
-                          <td className="py-3 px-4 font-mono text-slate-700 whitespace-nowrap">
-                            {u.email}
-                          </td>
-                          <td className="py-3 px-4 font-medium text-slate-800 whitespace-nowrap">
-                            {u.role}
-                          </td>
-                          <td className="py-3 px-4 text-slate-700 whitespace-nowrap">
-                            {u.portDesk}
-                          </td>
-                          <td className="py-3 px-4 whitespace-nowrap">
-                            <button
-                              type="button"
-                              onClick={() => handleToggleUserActive(u)}
-                              disabled={u.id === currentUser.id}
-                              className={`font-mono font-semibold underline underline-offset-2 cursor-pointer disabled:no-underline disabled:cursor-default ${
-                                u.active ? 'text-emerald-700' : 'text-slate-400'
-                              }`}
+                    {createdEmployeeCard && (
+                      <div className="p-4 bg-emerald-50 border border-emerald-300 rounded-xl space-y-3 text-xs">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-display font-bold text-emerald-950 text-sm">
+                            Employee Access Ready ({createdEmployeeCard.fullName})
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const msg =
+                                createdEmployeeCard.mode === 'gmail'
+                                  ? `Pjs Venture Staff Portal Access\nURL: ${window.location.origin}/staff-portal\nSign in with Google using your own Gmail: ${createdEmployeeCard.loginId}\nRole: ${createdEmployeeCard.role}`
+                                  : `Pjs Venture Staff Portal Login\nURL: ${window.location.origin}/staff-portal\nStaff Username: ${createdEmployeeCard.loginId}\nPassword: ${createdEmployeeCard.password || ''}\nRole: ${createdEmployeeCard.role}`;
+                              navigator.clipboard?.writeText(msg);
+                              setCopiedCreds(true);
+                              setTimeout(() => setCopiedCreds(false), 2500);
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 font-semibold bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg cursor-pointer"
+                          >
+                            <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>{copiedCreds ? 'Copied Instructions' : 'Copy Login Details'}</span>
+                          </button>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 font-mono bg-white border border-emerald-200 rounded-lg p-3 text-slate-900">
+                          <div>
+                            <span className="block text-[10px] text-slate-500 font-sans">Portal URL</span>
+                            <span>/staff-portal</span>
+                          </div>
+                          <div>
+                            <span className="block text-[10px] text-slate-500 font-sans">
+                              {createdEmployeeCard.mode === 'gmail' ? 'Authorized Employee Gmail' : 'Staff Username'}
+                            </span>
+                            <span className="font-bold break-all">{createdEmployeeCard.loginId}</span>
+                          </div>
+                          <div>
+                            <span className="block text-[10px] text-slate-500 font-sans">
+                              {createdEmployeeCard.mode === 'gmail' ? 'Sign-In Method' : 'Password'}
+                            </span>
+                            <span className="font-bold">
+                              {createdEmployeeCard.mode === 'gmail'
+                                ? 'Click "Sign in with Google"'
+                                : createdEmployeeCard.password}
+                            </span>
+                          </div>
+                        </div>
+                        <p className="text-[11px] text-emerald-900">
+                          Safe to share: your personal owner Gmail is never revealed or accessible from this employee account.
+                        </p>
+                      </div>
+                    )}
+
+                    {userError && (
+                      <div className="p-3.5 bg-red-50 border border-red-200 rounded-lg text-xs text-[#B91C1C] font-semibold space-y-2">
+                        <p>{userError}</p>
+                        {needsEmailProviderSetup && (
+                          <p className="font-normal text-slate-800">
+                            Quick 1-time Firebase setting: Open{' '}
+                            <a
+                              href={FIREBASE_AUTH_PROVIDERS_URL}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="font-semibold text-[#B91C1C] underline"
                             >
-                              {u.active ? 'Active' : 'Disabled'}
-                            </button>
-                          </td>
-                          <td className="py-3 px-4 text-right whitespace-nowrap">
-                            {u.id !== currentUser.id ? (
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteStaffUser(u.id)}
-                                aria-label={`Delete staff user ${u.email}`}
-                                className="p-1 text-slate-400 hover:text-[#B91C1C] rounded cursor-pointer"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            ) : (
-                              <span className="font-mono text-[11px] text-slate-400">
-                                Current
-                              </span>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                              Firebase Authentication Sign-in Providers
+                            </a>{' '}
+                            → click <strong>Add new provider</strong> → select <strong>Email/Password</strong> → enable &amp; save.
+                          </p>
+                        )}
+                      </div>
+                    )}
+
+                    {userProvisionMode === 'gmail' ? (
+                      <form
+                        onSubmit={handleAuthorizeEmployeeEmail}
+                        className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs"
+                      >
+                        <div>
+                          <label htmlFor="inv-name" className="block font-semibold text-slate-700 mb-1">
+                            Employee Name *
+                          </label>
+                          <input
+                            id="inv-name"
+                            type="text"
+                            required
+                            value={newUserName}
+                            onChange={(e) => setNewUserName(e.target.value)}
+                            placeholder="e.g. Naseeb Saleem"
+                            className="w-full px-3 py-2 bg-[#F8F9FA] border border-slate-300 rounded-lg"
+                          />
+                        </div>
+                        <div>
+                          <label htmlFor="inv-email" className="block font-semibold text-slate-700 mb-1">
+                            Employee&apos;s Own Gmail *
+                          </label>
+                          <input
+                            id="inv-email"
+                            type="email"
+                            required
+                            value={newUserEmail}
+                            onChange={(e) => setNewUserEmail(e.target.value)}
+                            placeholder="employee.own@gmail.com"
+                            className="w-full px-3 py-2 bg-[#F8F9FA] border border-slate-300 rounded-lg"
+                          />
+                        </div>
+                        <div>
+                          <label htmlFor="inv-role" className="block font-semibold text-slate-700 mb-1">
+                            Role
+                          </label>
+                          <select
+                            id="inv-role"
+                            value={newUserRole}
+                            onChange={(e) => setNewUserRole(e.target.value as StaffRole)}
+                            className="w-full px-3 py-2 bg-[#F8F9FA] border border-slate-300 rounded-lg"
+                          >
+                            <option value="Export Coordinator">Export Coordinator</option>
+                            <option value="Blog Editor">Blog Editor</option>
+                            <option value="Super Admin">Super Admin</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label htmlFor="inv-desk" className="block font-semibold text-slate-700 mb-1">
+                            Office / Desk
+                          </label>
+                          <input
+                            id="inv-desk"
+                            type="text"
+                            value={newUserDesk}
+                            onChange={(e) => setNewUserDesk(e.target.value)}
+                            className="w-full px-3 py-2 bg-[#F8F9FA] border border-slate-300 rounded-lg"
+                          />
+                        </div>
+                        <div className="sm:col-span-2 lg:col-span-4 flex justify-end pt-1">
+                          <button
+                            type="submit"
+                            disabled={creatingEmployee}
+                            className="px-5 py-2.5 font-semibold text-white bg-[#B91C1C] hover:bg-[#991B1B] rounded-lg cursor-pointer disabled:opacity-60"
+                          >
+                            {creatingEmployee ? 'Authorizing...' : 'Authorize Employee Gmail'}
+                          </button>
+                        </div>
+                      </form>
+                    ) : (
+                      <form
+                        onSubmit={handleCreateEmployeeWithPassword}
+                        className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs"
+                      >
+                        <div>
+                          <label htmlFor="emp-name" className="block font-semibold text-slate-700 mb-1">
+                            Employee Name *
+                          </label>
+                          <input
+                            id="emp-name"
+                            type="text"
+                            required
+                            value={newUserName}
+                            onChange={(e) => setNewUserName(e.target.value)}
+                            placeholder="e.g. Ali Raza"
+                            className="w-full px-3 py-2 bg-[#F8F9FA] border border-slate-300 rounded-lg"
+                          />
+                        </div>
+                        <div>
+                          <label htmlFor="emp-username" className="block font-semibold text-slate-700 mb-1">
+                            Staff Username *
+                          </label>
+                          <input
+                            id="emp-username"
+                            type="text"
+                            required
+                            minLength={2}
+                            value={newUserUsername}
+                            onChange={(e) => setNewUserUsername(e.target.value)}
+                            placeholder="e.g. ali.export"
+                            className="w-full px-3 py-2 font-mono bg-[#F8F9FA] border border-slate-300 rounded-lg"
+                          />
+                        </div>
+                        <div>
+                          <label htmlFor="emp-role" className="block font-semibold text-slate-700 mb-1">
+                            Role
+                          </label>
+                          <select
+                            id="emp-role"
+                            value={newUserRole}
+                            onChange={(e) => setNewUserRole(e.target.value as StaffRole)}
+                            className="w-full px-3 py-2 bg-[#F8F9FA] border border-slate-300 rounded-lg"
+                          >
+                            <option value="Export Coordinator">Export Coordinator</option>
+                            <option value="Blog Editor">Blog Editor</option>
+                            <option value="Super Admin">Super Admin</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label htmlFor="emp-desk" className="block font-semibold text-slate-700 mb-1">
+                            Office / Desk
+                          </label>
+                          <input
+                            id="emp-desk"
+                            type="text"
+                            value={newUserDesk}
+                            onChange={(e) => setNewUserDesk(e.target.value)}
+                            className="w-full px-3 py-2 bg-[#F8F9FA] border border-slate-300 rounded-lg"
+                          />
+                        </div>
+                        <div>
+                          <label htmlFor="emp-pass" className="block font-semibold text-slate-700 mb-1">
+                            Password (6+ chars) *
+                          </label>
+                          <input
+                            id="emp-pass"
+                            type="password"
+                            required
+                            minLength={6}
+                            value={newUserPassword}
+                            onChange={(e) => setNewUserPassword(e.target.value)}
+                            placeholder="Min 6 characters"
+                            className="w-full px-3 py-2 bg-[#F8F9FA] border border-slate-300 rounded-lg"
+                          />
+                        </div>
+                        <div className="sm:col-span-2 lg:col-span-5 flex justify-end pt-1">
+                          <button
+                            type="submit"
+                            disabled={creatingEmployee}
+                            className="px-5 py-2.5 font-semibold text-white bg-[#B91C1C] hover:bg-[#991B1B] rounded-lg cursor-pointer disabled:opacity-60"
+                          >
+                            {creatingEmployee ? 'Creating Login...' : 'Create Employee Login'}
+                          </button>
+                        </div>
+                      </form>
+                    )}
+                  </div>
+
+                  {/* Cloud Staff Directory Table */}
+                  <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+                    <div className="px-5 py-4 border-b border-slate-200">
+                      <h3 className="font-display text-base font-bold text-slate-950">
+                        Authorized Staff Accounts ({cloudAdmins.length + staffInvites.length + 1})
+                      </h3>
+                    </div>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left border-collapse text-xs">
+                        <thead>
+                          <tr className="bg-[#F8F9FA] border-b border-slate-200 text-slate-600">
+                            <th className="py-3 px-4 font-semibold">Name</th>
+                            <th className="py-3 px-4 font-semibold">Staff Login ID / Gmail</th>
+                            <th className="py-3 px-4 font-semibold">Role</th>
+                            <th className="py-3 px-4 font-semibold">Desk</th>
+                            <th className="py-3 px-4 font-semibold text-right">Actions</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-200">
+                          <tr className="bg-slate-50/70">
+                            <td className="py-3 px-4 font-semibold text-slate-950 whitespace-nowrap">
+                              Store Owner (Primary)
+                            </td>
+                            <td className="py-3 px-4 font-mono text-slate-700 whitespace-nowrap">
+                              {PRIMARY_ADMIN_EMAIL}
+                            </td>
+                            <td className="py-3 px-4 font-medium text-[#B91C1C] whitespace-nowrap">
+                              Super Admin (Owner)
+                            </td>
+                            <td className="py-3 px-4 text-slate-600 whitespace-nowrap">
+                              Yokohama HQ
+                            </td>
+                            <td className="py-3 px-4 text-right font-mono text-[11px] text-slate-400">
+                              Protected
+                            </td>
+                          </tr>
+                          {staffInvites.map((inv) => (
+                            <tr key={`inv-${inv.id}`} className="hover:bg-slate-50">
+                              <td className="py-3 px-4 font-semibold text-slate-950 whitespace-nowrap">
+                                {inv.fullName}
+                              </td>
+                              <td className="py-3 px-4 font-mono text-slate-700 whitespace-nowrap">
+                                {inv.email} (Google Sign-In)
+                              </td>
+                              <td className="py-3 px-4 font-medium text-slate-800 whitespace-nowrap">
+                                {inv.role}
+                              </td>
+                              <td className="py-3 px-4 text-slate-600 whitespace-nowrap">
+                                {inv.portDesk || 'Export Desk'}
+                              </td>
+                              <td className="py-3 px-4 text-right whitespace-nowrap">
+                                {inv.email !== firebaseUser.email?.toLowerCase() ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteStaffInvite(inv.id)}
+                                    aria-label={`Revoke access ${inv.fullName}`}
+                                    className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-[#B91C1C] bg-red-50 hover:bg-red-100 rounded cursor-pointer"
+                                  >
+                                    <Trash2 className="w-3 h-3" aria-hidden="true" />
+                                    <span>Revoke</span>
+                                  </button>
+                                ) : (
+                                  <span className="font-mono text-[11px] text-slate-400">
+                                    Current
+                                  </span>
+                                )}
+                              </td>
+                            </tr>
+                          ))}
+                          {cloudAdmins.map((u) => (
+                            <tr key={u.uid} className="hover:bg-slate-50">
+                              <td className="py-3 px-4 font-semibold text-slate-950 whitespace-nowrap">
+                                {u.fullName}
+                              </td>
+                              <td className="py-3 px-4 font-mono text-slate-700 whitespace-nowrap">
+                                {u.username ? `${u.username} (Staff Login)` : u.email}
+                              </td>
+                              <td className="py-3 px-4 font-medium text-slate-800 whitespace-nowrap">
+                                {u.role}
+                              </td>
+                              <td className="py-3 px-4 text-slate-600 whitespace-nowrap">
+                                {u.portDesk || 'Export Desk'}
+                              </td>
+                              <td className="py-3 px-4 text-right whitespace-nowrap">
+                                {u.uid !== firebaseUser.uid ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteCloudAdmin(u.uid)}
+                                    aria-label={`Revoke access ${u.fullName}`}
+                                    className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-[#B91C1C] bg-red-50 hover:bg-red-100 rounded cursor-pointer"
+                                  >
+                                    <Trash2 className="w-3 h-3" aria-hidden="true" />
+                                    <span>Revoke</span>
+                                  </button>
+                                ) : (
+                                  <span className="font-mono text-[11px] text-slate-400">
+                                    Current
+                                  </span>
+                                )}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <div className="bg-white border border-slate-200 rounded-xl p-5 text-xs text-slate-600">
+                  Only the Store Owner / Super Admin can add or revoke employee login accounts.
                 </div>
-              </div>
+              )}
             </div>
           )}
         </div>
