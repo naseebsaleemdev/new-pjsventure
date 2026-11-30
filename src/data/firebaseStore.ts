@@ -31,6 +31,7 @@ import {
 import {
   BlogPost,
   ChassisInspectionReport,
+  MAX_VEHICLE_GALLERY_PHOTOS,
   PortalQuery,
   QueryStatus,
   StaffRole,
@@ -286,6 +287,7 @@ function docDataToVehicle(raw: Record<string, unknown>, id: string): Vehicle {
     ...(Array.isArray(raw.galleryImages)
       ? { galleryImages: raw.galleryImages.map(String) }
       : {}),
+    ...(typeof raw.photoCount === 'number' ? { photoCount: raw.photoCount } : {}),
     inspectionAgency:
       (raw.inspectionAgency as Vehicle['inspectionAgency']) || 'JEVIC',
     features: Array.isArray(raw.features) ? raw.features.map(String) : [],
@@ -373,19 +375,35 @@ export async function fetchVehicleGalleryFromFirestore(
 export async function saveVehicleToFirestore(vehicle: Vehicle): Promise<void> {
   const path = `vehicles/${vehicle.id}`;
   try {
-    const rawGallery =
+    const rawGallery = (
       vehicle.galleryImages && vehicle.galleryImages.length > 0
         ? vehicle.galleryImages
-        : [vehicle.imageUrl];
+        : [vehicle.imageUrl]
+    )
+      .filter(Boolean)
+      .slice(0, MAX_VEHICLE_GALLERY_PHOTOS);
 
-    const compressedCover = await fitImageDataUrl(rawGallery[0] || vehicle.imageUrl, 860, 280000);
+    const compressedCover = await fitImageDataUrl(
+      rawGallery[0] || vehicle.imageUrl,
+      860,
+      180000
+    );
     const compressedPhotos = await Promise.all(
-      rawGallery.slice(0, 12).map((img) => fitImageDataUrl(img, 1200, 480000))
+      rawGallery.map((img) => fitImageDataUrl(img, 1200, 480000))
+    );
+    const carouselCandidates = await Promise.all(
+      rawGallery.map((img) => fitImageDataUrl(img, 540, 42000))
     );
 
-    const inlineUrlsOnly = compressedPhotos.every((u) => !u.startsWith('data:'))
-      ? compressedPhotos
-      : [];
+    const inlineCarouselGallery: string[] = [];
+    let accumulatedCarouselChars = 0;
+    for (const candidate of carouselCandidates) {
+      if (inlineCarouselGallery.length >= MAX_VEHICLE_GALLERY_PHOTOS) break;
+      if (accumulatedCarouselChars + candidate.length <= 480000) {
+        inlineCarouselGallery.push(candidate);
+        accumulatedCarouselChars += candidate.length;
+      }
+    }
 
     const existingPhotosSnap = await getDocs(
       collection(db, 'vehicles', vehicle.id, 'photos')
@@ -404,7 +422,7 @@ export async function saveVehicleToFirestore(vehicle: Vehicle): Promise<void> {
         vehicle,
         compressedCover,
         compressedPhotos.length,
-        inlineUrlsOnly
+        inlineCarouselGallery
       )
     );
 

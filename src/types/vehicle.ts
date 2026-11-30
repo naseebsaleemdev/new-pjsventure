@@ -171,6 +171,8 @@ export interface ChassisInspectionReport {
   };
 }
 
+export const MAX_VEHICLE_GALLERY_PHOTOS = 10;
+
 export type StockLocationType = 'Japan Yard' | 'Port Balance (At Port)' | 'Port Balance (In Transit)';
 
 export interface Vehicle {
@@ -206,6 +208,7 @@ export interface Vehicle {
   m3Volume: number;
   imageUrl: string;
   galleryImages?: string[];
+  photoCount?: number;
   inspectionAgency: 'JEVIC' | 'JAAI' | 'QISJ';
   features: string[];
   inspectorNote: string;

@@ -33,6 +33,7 @@ import {
   createEmployeeAccountWithPassword,
   fetchCloudAdmins,
   fetchStaffInvites,
+  fetchVehicleGalleryFromFirestore,
   removeCloudAdmin,
   removeStaffInvite,
   type CloudAdminRecord,
@@ -42,6 +43,7 @@ import { compressImageFile, PersistResult } from '../data/inventoryStorage';
 import {
   auth,
   FIREBASE_AUTH_PROVIDERS_URL,
+  FIREBASE_AUTH_SETTINGS_URL,
   googleProvider,
   PRIMARY_ADMIN_EMAIL,
   staffLoginIdToEmail,
@@ -50,6 +52,7 @@ import {
   BlogCategory,
   BlogPost,
   BodyType,
+  MAX_VEHICLE_GALLERY_PHOTOS,
   PortalQuery,
   QueryStatus,
   QueryType,
@@ -134,6 +137,7 @@ export function AdminPortalPage({
   const [staffLoginPassword, setStaffLoginPassword] = useState('');
   const [authError, setAuthError] = useState<string | null>(null);
   const [authNeedsEmailSetup, setAuthNeedsEmailSetup] = useState(false);
+  const [authUnauthorizedDomain, setAuthUnauthorizedDomain] = useState<string | null>(null);
   const [authSubmitting, setAuthSubmitting] = useState(false);
   const [copiedUid, setCopiedUid] = useState(false);
   const [isSyncingCloud, setIsSyncingCloud] = useState(false);
@@ -201,7 +205,8 @@ export function AdminPortalPage({
   // Inventory Search State
   const [invSearch, setInvSearch] = useState('');
 
-  // Add Car Form State
+  // Add / Edit Car Form State
+  const [editingVehicleId, setEditingVehicleId] = useState<string | null>(null);
   const [make, setMake] = useState('Toyota');
   const [model, setModel] = useState('');
   const [trim, setTrim] = useState('');
@@ -307,6 +312,7 @@ export function AdminPortalPage({
     if (!staffLoginId.trim() || !staffLoginPassword) return;
     setAuthError(null);
     setAuthNeedsEmailSetup(false);
+    setAuthUnauthorizedDomain(null);
     setAuthSubmitting(true);
     try {
       const loginEmail = staffLoginIdToEmail(staffLoginId);
@@ -344,12 +350,27 @@ export function AdminPortalPage({
   const handleGoogleSignIn = async () => {
     setAuthError(null);
     setAuthNeedsEmailSetup(false);
+    setAuthUnauthorizedDomain(null);
     setAuthSubmitting(true);
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Google Sign-In cancelled or blocked.';
-      setAuthError(msg);
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code)
+          : '';
+      if (code === 'auth/unauthorized-domain') {
+        const host =
+          typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+        setAuthUnauthorizedDomain(host);
+        setAuthError(
+          `This domain (${host}) is not yet listed under Firebase Authentication Authorized Domains.`
+        );
+      } else {
+        const msg =
+          err instanceof Error ? err.message : 'Google Sign-In cancelled or blocked.';
+        setAuthError(msg);
+      }
     } finally {
       setAuthSubmitting(false);
     }
@@ -525,7 +546,17 @@ export function AdminPortalPage({
   const handleImageFileUpload = async (e: ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
-    const selectedFiles = Array.from(files);
+    const remainingSlots = MAX_VEHICLE_GALLERY_PHOTOS - galleryImages.length;
+    if (remainingSlots <= 0) {
+      e.target.value = '';
+      setVehicleSaveError(
+        `Carousel limit reached: maximum ${MAX_VEHICLE_GALLERY_PHOTOS} photos allowed per vehicle.`
+      );
+      return;
+    }
+    const allSelected = Array.from(files);
+    const selectedFiles = allSelected.slice(0, remainingSlots);
+    const truncated = allSelected.length > remainingSlots;
     e.target.value = '';
 
     setIsProcessingImages(true);
@@ -534,7 +565,14 @@ export function AdminPortalPage({
       const compressedUrls = await Promise.all(
         selectedFiles.map((file) => compressImageFile(file))
       );
-      setGalleryImages((prev) => [...prev, ...compressedUrls]);
+      setGalleryImages((prev) =>
+        [...prev, ...compressedUrls].slice(0, MAX_VEHICLE_GALLERY_PHOTOS)
+      );
+      if (truncated) {
+        setVehicleSaveError(
+          `Added ${selectedFiles.length} photo(s). Maximum carousel limit is ${MAX_VEHICLE_GALLERY_PHOTOS} photos per vehicle.`
+        );
+      }
     } catch {
       setVehicleSaveError('Could not process one or more selected photos.');
     } finally {
@@ -545,8 +583,29 @@ export function AdminPortalPage({
   const handleAddImageUrl = () => {
     const trimmed = urlInput.trim();
     if (!trimmed) return;
-    setGalleryImages((prev) => [...prev, trimmed]);
+    if (galleryImages.length >= MAX_VEHICLE_GALLERY_PHOTOS) {
+      setVehicleSaveError(
+        `Carousel limit reached: maximum ${MAX_VEHICLE_GALLERY_PHOTOS} photos allowed per vehicle.`
+      );
+      return;
+    }
+    setVehicleSaveError(null);
+    setGalleryImages((prev) =>
+      [...prev, trimmed].slice(0, MAX_VEHICLE_GALLERY_PHOTOS)
+    );
     setUrlInput('');
+  };
+
+  const handleMoveImage = (idx: number, delta: -1 | 1) => {
+    setGalleryImages((prev) => {
+      const target = idx + delta;
+      if (target < 0 || target >= prev.length) return prev;
+      const next = [...prev];
+      const temp = next[idx];
+      next[idx] = next[target];
+      next[target] = temp;
+      return next;
+    });
   };
 
   const handleSetCover = (idx: number) => {
@@ -559,6 +618,74 @@ export function AdminPortalPage({
 
   const handleRemoveImage = (idx: number) => {
     setGalleryImages((prev) => prev.filter((_, i) => i !== idx));
+    setVehicleSaveError(null);
+  };
+
+  const resetVehicleForm = () => {
+    setEditingVehicleId(null);
+    setMake('Toyota');
+    setModel('');
+    setTrim('');
+    setChassisCode('');
+    setGalleryImages([]);
+    setVehicleSaveError(null);
+    setStockNo(`PJV-${84500 + vehicles.length + 1}`);
+  };
+
+  const startEditVehicle = (v: Vehicle) => {
+    setEditingVehicleId(v.id);
+    setMake(v.make);
+    setModel(v.model);
+    setTrim(v.trim);
+    setStockNo(v.stockNo);
+    setYear(v.year);
+    setMonth(v.month);
+    setBodyType(v.bodyType);
+    setChassisCode(v.chassisCode);
+    setEngineCc(v.engineCc);
+    setFuel(v.fuel);
+    setTransmission(v.transmission);
+    setDrive(v.drive);
+    setSteering(v.steering);
+    setMileageKm(v.mileageKm);
+    setColor(v.color);
+    setSeats(v.seats);
+    setDoors(v.doors);
+    setAuctionGrade(v.auctionGrade);
+    setExteriorGrade(v.exteriorGrade);
+    setInteriorGrade(v.interiorGrade);
+    setYardPort(v.yardPort);
+    setInspectionAgency(v.inspectionAgency);
+    setFobUsd(v.fobUsd);
+    setM3Volume(v.m3Volume);
+    setStockLocation(v.stockLocation || (v.availability === 'Port Balance' ? 'Port Balance (At Port)' : 'Japan Yard'));
+    setYardAvailability(v.availability === 'Ready to Ship' ? 'Ready to Ship' : 'New Arrival');
+    setPortBalancePort(v.portBalancePort || 'Mombasa');
+    setDepositUsd(v.depositUsd || 5000);
+    setPortBalanceUsd(v.portBalanceUsd || 18500);
+    setFeaturesText(v.features.join(', '));
+    setInspectorNote(v.inspectorNote);
+    const initialPhotos =
+      v.galleryImages && v.galleryImages.length > 0
+        ? v.galleryImages.slice(0, MAX_VEHICLE_GALLERY_PHOTOS)
+        : v.imageUrl
+          ? [v.imageUrl]
+          : [];
+    setGalleryImages(initialPhotos);
+    setVehicleSaveError(null);
+    setAddedBanner(null);
+    setActiveTab('add-car');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+
+    fetchVehicleGalleryFromFirestore(v.id)
+      .then((cloudPhotos) => {
+        if (cloudPhotos.length > 0) {
+          setGalleryImages(cloudPhotos.slice(0, MAX_VEHICLE_GALLERY_PHOTOS));
+        }
+      })
+      .catch(() => {
+        // Keep inline gallery fallback
+      });
   };
 
   const handleCopyAdminUrl = () => {
@@ -688,10 +815,13 @@ export function AdminPortalPage({
     setIsSavingVehicle(true);
 
     const finalGallery =
-      galleryImages.length > 0 ? galleryImages : [DEFAULT_FALLBACK_VEHICLE_IMAGE];
+      galleryImages.length > 0
+        ? galleryImages.slice(0, MAX_VEHICLE_GALLERY_PHOTOS)
+        : [DEFAULT_FALLBACK_VEHICLE_IMAGE];
 
-    const newVehicle: Vehicle = {
-      id: `pjv-${make.toLowerCase().replace(/[^a-z0-9]/g, '')}-${Date.now()}`,
+    const isUpdating = Boolean(editingVehicleId);
+    const vehiclePayload: Vehicle = {
+      id: editingVehicleId || `pjv-${make.toLowerCase().replace(/[^a-z0-9]/g, '')}-${Date.now()}`,
       stockNo: stockNo.trim() || `PJV-${84500 + vehicles.length + 1}`,
       make: make.trim(),
       model: model.trim(),
@@ -725,6 +855,7 @@ export function AdminPortalPage({
       m3Volume: Number(m3Volume),
       imageUrl: finalGallery[0],
       galleryImages: finalGallery,
+      photoCount: finalGallery.length,
       inspectionAgency,
       features: featuresText
         .split(',')
@@ -735,14 +866,17 @@ export function AdminPortalPage({
     };
 
     try {
-      const result = await onAddVehicle(newVehicle);
+      const result = isUpdating
+        ? await onUpdateVehicle(vehiclePayload)
+        : await onAddVehicle(vehiclePayload);
       if (result && !result.savedToServer && result.error) {
         setVehicleSaveError(
           `Saved locally on this browser, but server sync returned: ${result.error}`
         );
       }
-      setAddedBanner(newVehicle);
-      setSaveToast(newVehicle);
+      setAddedBanner(vehiclePayload);
+      setSaveToast(vehiclePayload);
+      setEditingVehicleId(null);
       setModel('');
       setTrim('');
       setChassisCode('');
@@ -799,6 +933,25 @@ export function AdminPortalPage({
             {authError && (
               <div className="p-3.5 bg-red-50 border border-red-200 rounded-lg text-xs text-[#B91C1C] leading-relaxed space-y-2">
                 <p className="font-semibold">{authError}</p>
+                {authUnauthorizedDomain && (
+                  <p className="text-slate-800">
+                    Open{' '}
+                    <a
+                      href={FIREBASE_AUTH_SETTINGS_URL}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-semibold text-[#B91C1C] underline inline-flex items-center gap-1"
+                    >
+                      <span>Firebase Authorized Domains</span>
+                      <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                    </a>{' '}
+                    → click <strong>Authorized domains</strong> → <strong>Add domain</strong> → paste{' '}
+                    <code className="px-1.5 py-0.5 bg-white border border-red-200 rounded font-mono text-slate-900">
+                      {authUnauthorizedDomain}
+                    </code>
+                    .
+                  </p>
+                )}
                 {authNeedsEmailSetup && (
                   <p className="text-slate-800">
                     To turn on Username + Password login:{' '}
@@ -1584,13 +1737,26 @@ export function AdminPortalPage({
           {/* TAB 2: ADD NEW CAR */}
           {activeTab === 'add-car' && (
             <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-6">
-              <div className="pb-4 border-b border-slate-200">
-                <h2 className="font-display text-lg font-bold text-slate-950">
-                  Add New Vehicle to Export Inventory
-                </h2>
-                <p className="text-xs text-slate-500 mt-1">
-                  Published vehicles appear immediately in the Used Cars catalog, sidebar counts, and receive a dedicated single car page.
-                </p>
+              <div className="pb-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="font-display text-lg font-bold text-slate-950">
+                    {editingVehicleId
+                      ? `Edit Vehicle & Carousel Photos (${stockNo})`
+                      : 'Add New Vehicle to Export Inventory'}
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-1">
+                    Published vehicles appear immediately in the Used Cars catalog with an interactive up to {MAX_VEHICLE_GALLERY_PHOTOS}-photo carousel and dedicated single car page.
+                  </p>
+                </div>
+                {editingVehicleId && (
+                  <button
+                    type="button"
+                    onClick={resetVehicleForm}
+                    className="px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
+                  >
+                    Cancel Edit
+                  </button>
+                )}
               </div>
 
               {addedBanner && (
@@ -2119,17 +2285,26 @@ export function AdminPortalPage({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <h3 className="font-display text-sm font-bold text-slate-950">
-                        Vehicle Gallery Photos ({galleryImages.length} added)
+                        Vehicle Carousel Photos ({galleryImages.length} / {MAX_VEHICLE_GALLERY_PHOTOS} limit)
                       </h3>
                       <p className="text-xs text-slate-500">
-                        Upload multiple photos or append image URLs. First photo is used as the primary catalog cover.
+                        Add up to {MAX_VEHICLE_GALLERY_PHOTOS} photos for the storefront card carousel &amp; vehicle gallery. Photo #1 is the main cover.
                       </p>
                     </div>
+                    <span
+                      className={`font-mono text-xs font-semibold px-2.5 py-1 rounded-md border ${
+                        galleryImages.length >= MAX_VEHICLE_GALLERY_PHOTOS
+                          ? 'bg-amber-50 border-amber-300 text-amber-900'
+                          : 'bg-white border-slate-200 text-slate-700'
+                      }`}
+                    >
+                      {galleryImages.length} / {MAX_VEHICLE_GALLERY_PHOTOS} Photos
+                    </span>
                   </div>
 
                   {/* Gallery Thumbnail Strip */}
                   {galleryImages.length > 0 && (
-                    <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-3">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 gap-3">
                       {galleryImages.map((img, idx) => (
                         <div
                           key={`${img.slice(0, 32)}-${idx}`}
@@ -2152,10 +2327,10 @@ export function AdminPortalPage({
                               <X className="w-3 h-3" />
                             </button>
                           </div>
-                          <div className="px-2 py-1.5 flex items-center justify-between text-[11px]">
+                          <div className="px-2 py-1.5 flex items-center justify-between gap-1 text-[11px]">
                             {idx === 0 ? (
                               <span className="font-semibold text-[#B91C1C]">
-                                Cover Photo
+                                Cover #1
                               </span>
                             ) : (
                               <button
@@ -2166,7 +2341,29 @@ export function AdminPortalPage({
                                 Set Cover
                               </button>
                             )}
-                            <span className="font-mono text-slate-400">#{idx + 1}</span>
+                            <div className="flex items-center gap-1">
+                              {idx > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleMoveImage(idx, -1)}
+                                  aria-label={`Move photo ${idx + 1} left`}
+                                  className="px-1 py-0.5 text-[10px] font-mono bg-slate-100 hover:bg-slate-200 rounded cursor-pointer"
+                                >
+                                  ←
+                                </button>
+                              )}
+                              {idx < galleryImages.length - 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleMoveImage(idx, 1)}
+                                  aria-label={`Move photo ${idx + 1} right`}
+                                  className="px-1 py-0.5 text-[10px] font-mono bg-slate-100 hover:bg-slate-200 rounded cursor-pointer"
+                                >
+                                  →
+                                </button>
+                              )}
+                              <span className="font-mono text-slate-400">#{idx + 1}</span>
+                            </div>
                           </div>
                         </div>
                       ))}
@@ -2180,14 +2377,17 @@ export function AdminPortalPage({
                         htmlFor="add-upload-photo"
                         className="block text-xs font-semibold text-slate-700 mb-1"
                       >
-                        Upload Multiple Local Photos {isProcessingImages ? '(Optimizing...)' : ''}
+                        Upload Multiple Local Photos (Max {MAX_VEHICLE_GALLERY_PHOTOS}) {isProcessingImages ? '(Optimizing...)' : ''}
                       </label>
                       <input
                         id="add-upload-photo"
                         type="file"
                         accept="image/*"
                         multiple
-                        disabled={isProcessingImages}
+                        disabled={
+                          isProcessingImages ||
+                          galleryImages.length >= MAX_VEHICLE_GALLERY_PHOTOS
+                        }
                         onChange={handleImageFileUpload}
                         className="w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-slate-900 file:text-white hover:file:bg-slate-800 cursor-pointer disabled:opacity-60"
                       />
@@ -2204,15 +2404,17 @@ export function AdminPortalPage({
                         <input
                           id="add-url-photo"
                           type="text"
+                          disabled={galleryImages.length >= MAX_VEHICLE_GALLERY_PHOTOS}
                           value={urlInput}
                           onChange={(e) => setUrlInput(e.target.value)}
                           placeholder="https://..."
-                          className="flex-1 px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-lg"
+                          className="flex-1 px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-lg disabled:opacity-60"
                         />
                         <button
                           type="button"
+                          disabled={galleryImages.length >= MAX_VEHICLE_GALLERY_PHOTOS}
                           onClick={handleAddImageUrl}
-                          className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-white rounded-lg cursor-pointer shrink-0"
+                          className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-white rounded-lg cursor-pointer shrink-0 disabled:opacity-60"
                         >
                           <Plus className="w-3.5 h-3.5" aria-hidden="true" />
                           <span>Add</span>
@@ -2264,7 +2466,9 @@ export function AdminPortalPage({
                       ? 'Optimizing Photos...'
                       : isSavingVehicle
                         ? 'Saving to Export Stock...'
-                        : 'Publish Vehicle to Export Stock'}
+                        : editingVehicleId
+                          ? 'Save Changes & Carousel Photos'
+                          : 'Publish Vehicle to Export Stock'}
                   </button>
                   {addedBanner && (
                     <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-800">
@@ -2499,6 +2703,14 @@ export function AdminPortalPage({
                             </button>
                           </td>
                           <td className="py-3 px-4 text-right whitespace-nowrap space-x-2">
+                            <button
+                              type="button"
+                              onClick={() => startEditVehicle(v)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold bg-slate-900 hover:bg-slate-800 text-white rounded cursor-pointer"
+                            >
+                              <Edit3 className="w-3 h-3" aria-hidden="true" />
+                              <span>Edit / Photos</span>
+                            </button>
                             <button
                               type="button"
                               onClick={() => onViewVehiclePage(v)}

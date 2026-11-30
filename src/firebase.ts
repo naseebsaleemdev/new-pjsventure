@@ -13,6 +13,8 @@ export const PRIMARY_ADMIN_EMAIL = 'prosigtechnologies@gmail.com';
 export const STAFF_INTERNAL_EMAIL_DOMAIN = 'staff.pjsventure.app';
 export const FIREBASE_AUTH_PROVIDERS_URL =
   'https://console.firebase.google.com/project/gen-lang-client-0861325630/authentication/providers';
+export const FIREBASE_AUTH_SETTINGS_URL =
+  'https://console.firebase.google.com/project/gen-lang-client-0861325630/authentication/settings';
 
 export function emailToStaffInviteId(email: string): string {
   return email.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '_');

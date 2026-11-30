@@ -1,7 +1,4 @@
-import { useState } from 'react';
 import {
-  Camera,
-  Car,
   Check,
   GitCompareArrows,
   MessageSquare,
@@ -9,6 +6,7 @@ import {
 } from 'lucide-react';
 import { calculateVehicleCif } from '../data/ports';
 import { DestinationPort, ShippingMethod, Vehicle } from '../types/vehicle';
+import { VehicleImageCarousel } from './VehicleImageCarousel';
 
 interface VehicleRowCardProps {
   vehicle: Vehicle;
@@ -35,51 +33,24 @@ export function VehicleRowCard({
   onToggleCompare,
   onQuickQuote,
 }: VehicleRowCardProps) {
-  const [imgError, setImgError] = useState(false);
   const cif = calculateVehicleCif(
     vehicle,
     selectedPort,
     shippingMethod,
     includeInsurance
   );
-  const photoCount = vehicle.galleryImages?.length || 1;
   const isPortBalance =
     vehicle.availability === 'Port Balance' && Boolean(vehicle.portBalancePort);
 
   return (
     <article className="group bg-white border border-slate-200 rounded-xl overflow-hidden flex flex-col md:flex-row hover:border-slate-300 hover:shadow-sm transition-all duration-150">
-      {/* Left: Vehicle Thumbnail (4:3 on mobile, fixed 240-264px on desktop) */}
-      <button
-        type="button"
-        onClick={() => onInspect(vehicle)}
-        aria-label={`View ${vehicle.year} ${vehicle.make} ${vehicle.model}`}
-        className="relative w-full md:w-60 lg:w-64 aspect-[4/3] md:aspect-auto md:min-h-[196px] bg-slate-100 overflow-hidden shrink-0 cursor-pointer text-left focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[#B91C1C]"
-      >
-        {!imgError ? (
-          <img
-            src={vehicle.imageUrl}
-            alt={`${vehicle.year} ${vehicle.make} ${vehicle.model} ${vehicle.trim}`}
-            referrerPolicy="no-referrer"
-            onError={() => setImgError(true)}
-            className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-300"
-          />
-        ) : (
-          <div className="w-full h-full flex flex-col items-center justify-center bg-gradient-to-br from-slate-100 to-slate-200 text-slate-500 p-4 text-center">
-            <Car className="w-9 h-9 mb-2 text-slate-400" aria-hidden="true" />
-            <span className="font-display text-sm font-semibold text-slate-700">
-              {vehicle.make} {vehicle.model}
-            </span>
-            <span className="font-mono text-xs text-slate-500 mt-0.5">
-              {vehicle.stockNo}
-            </span>
-          </div>
-        )}
-
-        <span className="absolute bottom-2.5 right-2.5 inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-950/75 text-white font-mono text-[11px] tabular-nums">
-          <Camera className="w-3 h-3" aria-hidden="true" />
-          <span>{photoCount}</span>
-        </span>
-      </button>
+      {/* Left: Interactive Vehicle Photo Carousel (4:3 on mobile, fixed 240-264px on desktop) */}
+      <VehicleImageCarousel
+        vehicle={vehicle}
+        onInspect={onInspect}
+        containerClassName="w-full md:w-60 lg:w-64 aspect-[4/3] md:aspect-auto md:min-h-[196px] shrink-0"
+        showCameraCounter
+      />
 
       {/* Center: SBT-Style Title, Spec Matrix & Equipment Line */}
       <div className="flex-1 min-w-0 p-4 flex flex-col justify-between gap-3">

@@ -1,7 +1,7 @@
-import { useState } from 'react';
-import { Car, Check, GitCompareArrows, MessageSquare, Plus } from 'lucide-react';
+import { Check, GitCompareArrows, MessageSquare, Plus } from 'lucide-react';
 import { calculateVehicleCif } from '../data/ports';
 import { DestinationPort, ShippingMethod, Vehicle } from '../types/vehicle';
+import { VehicleImageCarousel } from './VehicleImageCarousel';
 
 interface VehicleCardProps {
   vehicle: Vehicle;
@@ -28,39 +28,18 @@ export function VehicleCard({
   onToggleCompare,
   onQuickQuote,
 }: VehicleCardProps) {
-  const [imgError, setImgError] = useState(false);
   const cif = calculateVehicleCif(vehicle, selectedPort, shippingMethod, includeInsurance);
-  const photoCount = vehicle.galleryImages?.length || 1;
+  const photoCount = Math.max(vehicle.galleryImages?.length || 0, vehicle.photoCount || 0) || 1;
 
   return (
     <article className="group bg-white border border-slate-200 rounded-xl overflow-hidden flex flex-col hover:-translate-y-0.5 hover:shadow-md transition-all duration-200">
-      {/* 4:3 Photo Frame */}
-      <button
-        type="button"
-        onClick={() => onInspect(vehicle)}
-        className="relative aspect-[4/3] w-full bg-slate-100 overflow-hidden cursor-pointer text-left focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[#B91C1C]"
-        aria-label={`Inspect ${vehicle.year} ${vehicle.make} ${vehicle.model}`}
-      >
-        {!imgError ? (
-          <img
-            src={vehicle.imageUrl}
-            alt={`${vehicle.year} ${vehicle.make} ${vehicle.model} ${vehicle.trim}`}
-            referrerPolicy="no-referrer"
-            onError={() => setImgError(true)}
-            className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-300"
-          />
-        ) : (
-          <div className="w-full h-full flex flex-col items-center justify-center bg-gradient-to-br from-slate-100 to-slate-200 text-slate-500 p-4 text-center">
-            <Car className="w-9 h-9 mb-2 text-slate-400" aria-hidden="true" />
-            <span className="font-display text-sm font-semibold text-slate-700">
-              {vehicle.make} {vehicle.model}
-            </span>
-            <span className="font-mono text-xs text-slate-500 mt-0.5">
-              {vehicle.stockNo}
-            </span>
-          </div>
-        )}
-      </button>
+      {/* 4:3 Interactive Photo Carousel */}
+      <VehicleImageCarousel
+        vehicle={vehicle}
+        onInspect={onInspect}
+        containerClassName="aspect-[4/3] w-full"
+        showCameraCounter={photoCount > 1}
+      />
 
       {/* Listing Details */}
       <div className="p-4 flex-1 flex flex-col justify-between gap-3.5">
