@@ -1,4 +1,4 @@
-import { Check, GitCompareArrows, MessageSquare, Plus } from 'lucide-react';
+import { Check, Edit3, GitCompareArrows, MessageSquare, Plus } from 'lucide-react';
 import { calculateVehicleCif } from '../data/ports';
 import { DestinationPort, ShippingMethod, Vehicle } from '../types/vehicle';
 import { VehicleImageCarousel } from './VehicleImageCarousel';
@@ -10,10 +10,13 @@ interface VehicleCardProps {
   includeInsurance: boolean;
   isInInquiry: boolean;
   isInCompare: boolean;
+  isFavorite?: boolean;
   onInspect: (vehicle: Vehicle) => void;
   onToggleInquiry: (vehicle: Vehicle) => void;
   onToggleCompare: (vehicle: Vehicle) => void;
+  onToggleFavorite?: (vehicle: Vehicle) => void;
   onQuickQuote: (vehicle: Vehicle) => void;
+  onEdit?: (vehicle: Vehicle) => void;
 }
 
 export function VehicleCard({
@@ -23,10 +26,13 @@ export function VehicleCard({
   includeInsurance,
   isInInquiry,
   isInCompare,
+  isFavorite = false,
   onInspect,
   onToggleInquiry,
   onToggleCompare,
+  onToggleFavorite,
   onQuickQuote,
+  onEdit,
 }: VehicleCardProps) {
   const cif = calculateVehicleCif(vehicle, selectedPort, shippingMethod, includeInsurance);
   const photoCount = Math.max(vehicle.galleryImages?.length || 0, vehicle.photoCount || 0) || 1;
@@ -39,6 +45,8 @@ export function VehicleCard({
         onInspect={onInspect}
         containerClassName="aspect-[4/3] w-full"
         showCameraCounter={photoCount > 1}
+        isFavorite={isFavorite}
+        onToggleFavorite={onToggleFavorite}
       />
 
       {/* Listing Details */}
@@ -198,6 +206,17 @@ export function VehicleCard({
               <span>{isInCompare ? 'Comparing' : 'Compare'}</span>
             </button>
           </div>
+
+          {onEdit && (
+            <button
+              type="button"
+              onClick={() => onEdit(vehicle)}
+              className="mt-2 w-full inline-flex items-center justify-center gap-1.5 py-1.5 px-2 text-[11px] font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
+            >
+              <Edit3 className="w-3 h-3" aria-hidden="true" />
+              <span>Edit Post &amp; Photos</span>
+            </button>
+          )}
         </div>
       </div>
     </article>

@@ -86,10 +86,10 @@ export function Footer({ onNavigate }: FooterProps) {
               <li>
                 <button
                   type="button"
-                  onClick={() => onNavigate({ name: 'port-balance' })}
+                  onClick={() => onNavigate({ name: 'port-deals' })}
                   className="hover:text-slate-950 hover:underline transition-colors cursor-pointer text-left"
                 >
-                  Port Balance Cars
+                  Port Deals (Port Balance)
                 </button>
               </li>
               <li>

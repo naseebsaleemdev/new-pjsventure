@@ -1,5 +1,5 @@
 import { getApps, initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import { getAuth, GoogleAuthProvider, type User } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
@@ -11,6 +11,14 @@ googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 export const PRIMARY_ADMIN_EMAIL = 'prosigtechnologies@gmail.com';
 export const STAFF_INTERNAL_EMAIL_DOMAIN = 'staff.pjsventure.app';
+
+export function isPrimaryOwnerUser(user: User | null | undefined): boolean {
+  return Boolean(
+    user?.email &&
+      user.emailVerified &&
+      user.email.trim().toLowerCase() === PRIMARY_ADMIN_EMAIL.toLowerCase()
+  );
+}
 export const FIREBASE_AUTH_PROVIDERS_URL =
   'https://console.firebase.google.com/project/gen-lang-client-0861325630/authentication/providers';
 export const FIREBASE_AUTH_SETTINGS_URL =

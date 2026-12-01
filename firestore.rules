@@ -37,12 +37,15 @@ service cloud.firestore {
         get(/databases/$(database)/documents/staff_invites/$(emailToInviteId(request.auth.token.email))).data.email == request.auth.token.email.lower();
     }
 
+    function isPrimaryOwner() {
+      return isSignedIn() &&
+        request.auth.token.email == 'prosigtechnologies@gmail.com' &&
+        request.auth.token.email_verified == true;
+    }
+
     function isAdmin() {
       return isSignedIn() && (
-        (
-          request.auth.token.email == 'prosigtechnologies@gmail.com' &&
-          request.auth.token.email_verified == true
-        ) ||
+        isPrimaryOwner() ||
         exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
         isInvitedStaff()
       );
@@ -50,10 +53,7 @@ service cloud.firestore {
 
     function isSuperAdmin() {
       return isSignedIn() && (
-        (
-          request.auth.token.email == 'prosigtechnologies@gmail.com' &&
-          request.auth.token.email_verified == true
-        ) ||
+        isPrimaryOwner() ||
         (
           exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
           get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role == 'Super Admin'
@@ -254,7 +254,7 @@ service cloud.firestore {
         data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120 &&
         data.role in ['Super Admin', 'Export Coordinator', 'Blog Editor'] &&
         (!('portDesk' in data) || (data.portDesk is string && data.portDesk.size() <= 80)) &&
-        data.createdAt == request.time;
+        data.createdAt is timestamp;
     }
 
     function isValidStaffInvite(data, inviteId) {
@@ -268,7 +268,7 @@ service cloud.firestore {
         data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120 &&
         data.role in ['Super Admin', 'Export Coordinator', 'Blog Editor'] &&
         (!('portDesk' in data) || (data.portDesk is string && data.portDesk.size() <= 80)) &&
-        data.createdAt == request.time;
+        data.createdAt is timestamp;
     }
 
     // Storefront Vehicles (Public read, Admin write)
@@ -367,22 +367,22 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(reportId);
     }
 
-    // Authorized Admin & Staff Registry (only Super Admins can grant or revoke staff access)
+    // Authorized Admin & Staff Registry (only Primary Store Owner can add, edit, or delete staff users)
     match /admins/{adminUid} {
-      allow get: if isValidId(adminUid) && (isAdmin() || (isSignedIn() && request.auth.uid == adminUid));
-      allow list: if isSuperAdmin();
-      allow create: if isSuperAdmin() && isValidId(adminUid) && isValidAdminUser(incoming(), adminUid);
-      allow update: if isSuperAdmin() && isValidId(adminUid) &&
+      allow get: if isValidId(adminUid) && (isPrimaryOwner() || (isSignedIn() && request.auth.uid == adminUid));
+      allow list: if isPrimaryOwner();
+      allow create: if isPrimaryOwner() && isValidId(adminUid) && isValidAdminUser(incoming(), adminUid) && incoming().createdAt == request.time;
+      allow update: if isPrimaryOwner() && isValidId(adminUid) &&
         isValidAdminUser(incoming(), adminUid) &&
         incoming().createdAt == existing().createdAt &&
         incoming().diff(existing()).affectedKeys().hasOnly(['email', 'username', 'fullName', 'role', 'portDesk']);
-      allow delete: if isSuperAdmin() && isValidId(adminUid) && request.auth.uid != adminUid;
+      allow delete: if isPrimaryOwner() && isValidId(adminUid) && request.auth.uid != adminUid;
     }
 
-    // Email-based Staff Invites (lets employees sign in immediately with their own Google account)
+    // Email-based Staff Invites (only Primary Store Owner can invite, edit, or revoke staff access)
     match /staff_invites/{inviteId} {
       allow get: if isValidId(inviteId) && isSignedIn() && (
-        isSuperAdmin() ||
+        isPrimaryOwner() ||
         (
           request.auth.token.email is string &&
           request.auth.token.email_verified == true &&
@@ -390,14 +390,14 @@ service cloud.firestore {
           (resource == null || existing().email == request.auth.token.email.lower())
         )
       );
-      allow list: if isSuperAdmin();
-      allow create: if isSuperAdmin() && isValidId(inviteId) && isValidStaffInvite(incoming(), inviteId);
-      allow update: if isSuperAdmin() && isValidId(inviteId) &&
+      allow list: if isPrimaryOwner();
+      allow create: if isPrimaryOwner() && isValidId(inviteId) && isValidStaffInvite(incoming(), inviteId) && incoming().createdAt == request.time;
+      allow update: if isPrimaryOwner() && isValidId(inviteId) &&
         isValidStaffInvite(incoming(), inviteId) &&
         incoming().createdAt == existing().createdAt &&
         incoming().email == existing().email &&
         incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'role', 'portDesk']);
-      allow delete: if isSuperAdmin() && isValidId(inviteId) &&
+      allow delete: if isPrimaryOwner() && isValidId(inviteId) &&
         (!(request.auth.token.email is string) || existing().email != request.auth.token.email.lower());
     }
   }

@@ -36,15 +36,19 @@ import {
   fetchVehicleGalleryFromFirestore,
   removeCloudAdmin,
   removeStaffInvite,
+  updateCloudAdmin,
+  updateStaffInvite,
   type CloudAdminRecord,
   type StaffInviteRecord,
 } from '../data/firebaseStore';
 import { compressImageFile, PersistResult } from '../data/inventoryStorage';
+import { DESTINATION_PORTS } from '../data/ports';
 import {
   auth,
   FIREBASE_AUTH_PROVIDERS_URL,
   FIREBASE_AUTH_SETTINGS_URL,
   googleProvider,
+  isPrimaryOwnerUser,
   PRIMARY_ADMIN_EMAIL,
   staffLoginIdToEmail,
 } from '../firebase';
@@ -70,6 +74,9 @@ interface AdminPortalPageProps {
     | 'inventory'
     | 'blog-posts'
     | 'users';
+  editVehicleId?: string;
+  editBlogPostId?: string;
+  onClearRouteEdit?: () => void;
   vehicles: Vehicle[];
   queries: PortalQuery[];
   blogPosts: BlogPost[];
@@ -77,6 +84,7 @@ interface AdminPortalPageProps {
   firebaseAuthReady: boolean;
   isFirebaseAdmin: boolean;
   isSuperAdmin: boolean;
+  isPrimaryOwner: boolean;
   cloudInitialized: boolean;
   currentUser: StaffUser | null;
   onSyncLocalToCloud: () => Promise<PersistResult>;
@@ -88,8 +96,8 @@ interface AdminPortalPageProps {
   onUpdateQueryStatus: (queryId: string, status: QueryStatus, adminNote?: string) => void;
   onDeleteQuery: (queryId: string) => void;
   onClearAllQueries: () => void;
-  onAddBlogPost: (post: BlogPost) => void;
-  onUpdateBlogPost: (post: BlogPost) => void;
+  onAddBlogPost: (post: BlogPost) => Promise<PersistResult> | PersistResult | void;
+  onUpdateBlogPost: (post: BlogPost) => Promise<PersistResult> | PersistResult | void;
   onDeleteBlogPost: (postId: string) => void;
   onClearAllBlogPosts: () => void;
   onViewBlogPost: (post: BlogPost) => void;
@@ -102,6 +110,9 @@ const DEFAULT_FALLBACK_VEHICLE_IMAGE =
 
 export function AdminPortalPage({
   initialTab = 'queries',
+  editVehicleId,
+  editBlogPostId,
+  onClearRouteEdit,
   vehicles,
   queries,
   blogPosts,
@@ -109,6 +120,7 @@ export function AdminPortalPage({
   firebaseAuthReady,
   isFirebaseAdmin,
   isSuperAdmin,
+  isPrimaryOwner,
   cloudInitialized,
   currentUser,
   onSyncLocalToCloud,
@@ -132,6 +144,10 @@ export function AdminPortalPage({
     'queries' | 'add-car' | 'inventory' | 'blog-posts' | 'users'
   >(initialTab);
 
+  useEffect(() => {
+    setActiveTab(initialTab);
+  }, [initialTab]);
+
   // Firebase Auth & Employee Login State
   const [staffLoginId, setStaffLoginId] = useState('');
   const [staffLoginPassword, setStaffLoginPassword] = useState('');
@@ -143,7 +159,9 @@ export function AdminPortalPage({
   const [isSyncingCloud, setIsSyncingCloud] = useState(false);
   const [cloudSyncError, setCloudSyncError] = useState<string | null>(null);
 
-  // Cloud Staff Registry & Employee Account Creation State
+  const canManageUsers = isPrimaryOwner && isPrimaryOwnerUser(firebaseUser);
+
+  // Cloud Staff Registry & Employee Account Creation State (Primary Owner only)
   const [cloudAdmins, setCloudAdmins] = useState<CloudAdminRecord[]>([]);
   const [staffInvites, setStaffInvites] = useState<StaffInviteRecord[]>([]);
   const [userProvisionMode, setUserProvisionMode] = useState<'gmail' | 'username'>('gmail');
@@ -155,6 +173,15 @@ export function AdminPortalPage({
   const [newUserRole, setNewUserRole] = useState<StaffRole>('Export Coordinator');
   const [creatingEmployee, setCreatingEmployee] = useState(false);
   const [needsEmailProviderSetup, setNeedsEmailProviderSetup] = useState(false);
+  const [editingStaffTarget, setEditingStaffTarget] = useState<{
+    kind: 'invite' | 'admin';
+    id: string;
+    loginLabel: string;
+    fullName: string;
+    role: StaffRole;
+    portDesk: string;
+  } | null>(null);
+  const [savingStaffEdit, setSavingStaffEdit] = useState(false);
   const [createdEmployeeCard, setCreatedEmployeeCard] = useState<{
     mode: 'gmail' | 'username';
     fullName: string;
@@ -189,8 +216,13 @@ export function AdminPortalPage({
   const [blogCoverUrlInput, setBlogCoverUrlInput] = useState('');
   const [blogTagsText, setBlogTagsText] = useState('Japan Export, Port Balance, VIN Check');
   const [blogStatus, setBlogStatus] = useState<'Published' | 'Draft'>('Published');
+  const [blogPublishedAt, setBlogPublishedAt] = useState(() =>
+    new Date().toISOString().slice(0, 10)
+  );
   const [blogReadMinutes, setBlogReadMinutes] = useState(4);
   const [blogNotice, setBlogNotice] = useState<string | null>(null);
+  const [blogError, setBlogError] = useState<string | null>(null);
+  const [isSavingBlog, setIsSavingBlog] = useState(false);
   const [blogSearch, setBlogSearch] = useState('');
 
   // Queries Inbox State
@@ -268,6 +300,25 @@ export function AdminPortalPage({
     return () => window.clearTimeout(timer);
   }, [actionToast]);
 
+  useEffect(() => {
+    if (!editVehicleId || !isFirebaseAdmin) return;
+    const target = vehicles.find((v) => v.id === editVehicleId);
+    if (target) {
+      startEditVehicle(target);
+      onClearRouteEdit?.();
+    }
+  }, [editVehicleId, vehicles, isFirebaseAdmin]);
+
+  useEffect(() => {
+    if (!editBlogPostId || !isFirebaseAdmin) return;
+    const target = blogPosts.find((p) => p.id === editBlogPostId);
+    if (target) {
+      setActiveTab('blog-posts');
+      startEditBlogPost(target);
+      onClearRouteEdit?.();
+    }
+  }, [editBlogPostId, blogPosts, isFirebaseAdmin]);
+
   const filteredQueries = queries.filter((q) => {
     if (queryFilterType !== 'All' && q.type !== queryFilterType) return false;
     if (queryFilterStatus !== 'All' && q.status !== queryFilterStatus) return false;
@@ -286,9 +337,10 @@ export function AdminPortalPage({
     null;
 
   useEffect(() => {
-    if (!isFirebaseAdmin || !isSuperAdmin) {
+    if (!isFirebaseAdmin || !canManageUsers) {
       setCloudAdmins([]);
       setStaffInvites([]);
+      setEditingStaffTarget(null);
       return;
     }
     let cancelled = false;
@@ -300,12 +352,12 @@ export function AdminPortalPage({
         }
       })
       .catch(() => {
-        // Primary super admin remains active even if registries are empty
+        // Primary owner remains active even if registries are empty
       });
     return () => {
       cancelled = true;
     };
-  }, [isFirebaseAdmin, isSuperAdmin]);
+  }, [isFirebaseAdmin, canManageUsers]);
 
   const handleEmployeePasswordLogin = async (e: FormEvent) => {
     e.preventDefault();
@@ -411,7 +463,7 @@ export function AdminPortalPage({
 
   const handleCreateEmployeeWithPassword = async (e: FormEvent) => {
     e.preventDefault();
-    if (!isSuperAdmin || creatingEmployee) return;
+    if (!canManageUsers || creatingEmployee) return;
     setUserError(null);
     setUserNotice(null);
     setNeedsEmailProviderSetup(false);
@@ -469,7 +521,7 @@ export function AdminPortalPage({
 
   const handleAuthorizeEmployeeEmail = async (e: FormEvent) => {
     e.preventDefault();
-    if (!isSuperAdmin || creatingEmployee) return;
+    if (!canManageUsers || creatingEmployee) return;
     setUserError(null);
     setUserNotice(null);
     setNeedsEmailProviderSetup(false);
@@ -504,12 +556,68 @@ export function AdminPortalPage({
     }
   };
 
+  const handleSaveEditStaff = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!canManageUsers || !editingStaffTarget || savingStaffEdit) return;
+    setUserError(null);
+    setUserNotice(null);
+    setSavingStaffEdit(true);
+    try {
+      if (editingStaffTarget.kind === 'invite') {
+        await updateStaffInvite(editingStaffTarget.id, {
+          fullName: editingStaffTarget.fullName,
+          role: editingStaffTarget.role,
+          portDesk: editingStaffTarget.portDesk,
+        });
+        setStaffInvites((prev) =>
+          prev.map((inv) =>
+            inv.id === editingStaffTarget.id
+              ? {
+                  ...inv,
+                  fullName: editingStaffTarget.fullName.trim(),
+                  role: editingStaffTarget.role,
+                  portDesk: editingStaffTarget.portDesk.trim() || 'Yokohama Export Desk',
+                }
+              : inv
+          )
+        );
+      } else {
+        await updateCloudAdmin(editingStaffTarget.id, {
+          fullName: editingStaffTarget.fullName,
+          role: editingStaffTarget.role,
+          portDesk: editingStaffTarget.portDesk,
+        });
+        setCloudAdmins((prev) =>
+          prev.map((u) =>
+            u.uid === editingStaffTarget.id
+              ? {
+                  ...u,
+                  fullName: editingStaffTarget.fullName.trim(),
+                  role: editingStaffTarget.role,
+                  portDesk: editingStaffTarget.portDesk.trim() || 'Yokohama Export Desk',
+                }
+              : u
+          )
+        );
+      }
+      setUserNotice(`Updated staff access for ${editingStaffTarget.fullName.trim()}.`);
+      setEditingStaffTarget(null);
+    } catch (err) {
+      setUserError(
+        err instanceof Error ? err.message : 'Could not update employee account.'
+      );
+    } finally {
+      setSavingStaffEdit(false);
+    }
+  };
+
   const handleDeleteCloudAdmin = async (adminUid: string) => {
-    if (!isSuperAdmin || adminUid === firebaseUser?.uid) return;
+    if (!canManageUsers || adminUid === firebaseUser?.uid) return;
     setUserError(null);
     try {
       await removeCloudAdmin(adminUid);
       setCloudAdmins((prev) => prev.filter((u) => u.uid !== adminUid));
+      if (editingStaffTarget?.id === adminUid) setEditingStaffTarget(null);
     } catch (err) {
       setUserError(
         err instanceof Error ? err.message : 'Could not remove employee access.'
@@ -518,11 +626,12 @@ export function AdminPortalPage({
   };
 
   const handleDeleteStaffInvite = async (inviteId: string) => {
-    if (!isSuperAdmin) return;
+    if (!canManageUsers) return;
     setUserError(null);
     try {
       await removeStaffInvite(inviteId);
       setStaffInvites((prev) => prev.filter((i) => i.id !== inviteId));
+      if (editingStaffTarget?.id === inviteId) setEditingStaffTarget(null);
     } catch (err) {
       setUserError(
         err instanceof Error ? err.message : 'Could not revoke employee invitation.'
@@ -741,7 +850,9 @@ export function AdminPortalPage({
     setBlogCoverUrlInput('');
     setBlogTagsText('Japan Export, Port Balance, VIN Check');
     setBlogStatus('Published');
+    setBlogPublishedAt(new Date().toISOString().slice(0, 10));
     setBlogReadMinutes(4);
+    setBlogError(null);
   };
 
   const startEditBlogPost = (post: BlogPost) => {
@@ -756,13 +867,20 @@ export function AdminPortalPage({
     setBlogCoverImage(post.coverImage);
     setBlogTagsText(post.tags.join(', '));
     setBlogStatus(post.status);
+    setBlogPublishedAt(post.publishedAt || new Date().toISOString().slice(0, 10));
     setBlogReadMinutes(post.readMinutes);
     setBlogNotice(null);
+    setBlogError(null);
+    setActiveTab('blog-posts');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleBlogSubmit = (e: FormEvent) => {
+  const handleBlogSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!blogTitle.trim() || !blogContent.trim()) return;
+    if (!blogTitle.trim() || !blogContent.trim() || isSavingBlog) return;
+    setBlogError(null);
+    setIsSavingBlog(true);
+
     const computedSlug = toSlug(blogSlug || blogTitle) || `post-${Date.now()}`;
     const cleanExcerpt =
       blogExcerpt.trim() ||
@@ -787,18 +905,30 @@ export function AdminPortalPage({
         .map((t) => t.trim())
         .filter(Boolean),
       status: blogStatus,
-      publishedAt: new Date().toISOString().slice(0, 10),
+      publishedAt: editingPostId
+        ? blogPublishedAt || new Date().toISOString().slice(0, 10)
+        : new Date().toISOString().slice(0, 10),
       readMinutes: Math.max(1, Number(blogReadMinutes) || 4),
     };
 
-    if (editingPostId) {
-      onUpdateBlogPost(payload);
-      setBlogNotice(`Updated article "${payload.title}" (${payload.status}).`);
-    } else {
-      onAddBlogPost(payload);
-      setBlogNotice(`Published article "${payload.title}" at /blog/${payload.slug}.`);
+    try {
+      const res = editingPostId
+        ? await onUpdateBlogPost(payload)
+        : await onAddBlogPost(payload);
+      if (res && !res.savedToServer && res.error) {
+        setBlogError(`Saved locally, but cloud sync returned: ${res.error}`);
+      }
+      if (editingPostId) {
+        setBlogNotice(`Updated post "${payload.title}" (${payload.status}).`);
+      } else {
+        setBlogNotice(`Published article "${payload.title}" at /blog/${payload.slug}.`);
+      }
+      resetBlogEditor();
+    } catch {
+      setBlogError('Could not save this blog post. Please try again.');
+    } finally {
+      setIsSavingBlog(false);
     }
-    resetBlogEditor();
   };
 
   const filteredBlogPosts = blogPosts.filter((p) => {
@@ -1376,7 +1506,7 @@ export function AdminPortalPage({
                 <span>User Details</span>
               </span>
               <span className="font-mono text-xs tabular-nums">
-                {isSuperAdmin ? cloudAdmins.length + 1 : 1}
+                {canManageUsers ? cloudAdmins.length + staffInvites.length + 1 : 1}
               </span>
             </button>
           </nav>
@@ -2243,11 +2373,20 @@ export function AdminPortalPage({
                           <input
                             id="add-pb-port"
                             type="text"
+                            list="admin-port-suggestions"
                             value={portBalancePort}
                             onChange={(e) => setPortBalancePort(e.target.value)}
                             placeholder="e.g. Port Qasim (Karachi) / Mombasa"
                             className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg"
                           />
+                          <datalist id="admin-port-suggestions">
+                            {DESTINATION_PORTS.map((port) => (
+                              <option
+                                key={port.id}
+                                value={port.portName}
+                              >{`${port.portName}, ${port.country}`}</option>
+                            ))}
+                          </datalist>
                         </div>
                         <div>
                           <label htmlFor="add-pb-deposit" className="block text-xs font-semibold text-slate-700 mb-1">
@@ -2709,7 +2848,7 @@ export function AdminPortalPage({
                               className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold bg-slate-900 hover:bg-slate-800 text-white rounded cursor-pointer"
                             >
                               <Edit3 className="w-3 h-3" aria-hidden="true" />
-                              <span>Edit / Photos</span>
+                              <span>Edit Post</span>
                             </button>
                             <button
                               type="button"
@@ -2756,6 +2895,19 @@ export function AdminPortalPage({
                     type="button"
                     onClick={() => setBlogNotice(null)}
                     className="text-slate-500 hover:text-slate-900 underline cursor-pointer"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              )}
+
+              {blogError && (
+                <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 flex items-center justify-between gap-3 text-xs text-amber-900 font-medium">
+                  <span>{blogError}</span>
+                  <button
+                    type="button"
+                    onClick={() => setBlogError(null)}
+                    className="text-amber-800 hover:text-amber-950 underline cursor-pointer"
                   >
                     Dismiss
                   </button>
@@ -2974,13 +3126,16 @@ export function AdminPortalPage({
 
                       <button
                         type="submit"
-                        className="w-full py-2.5 px-4 font-semibold text-white bg-[#B91C1C] hover:bg-[#991B1B] rounded-lg cursor-pointer"
+                        disabled={isSavingBlog}
+                        className="w-full py-2.5 px-4 font-semibold text-white bg-[#B91C1C] hover:bg-[#991B1B] rounded-lg cursor-pointer disabled:opacity-60"
                       >
-                        {editingPostId
-                          ? 'Update Blog Post'
-                          : blogStatus === 'Published'
-                            ? 'Publish Post'
-                            : 'Save as Draft'}
+                        {isSavingBlog
+                          ? 'Saving Post...'
+                          : editingPostId
+                            ? 'Update Blog Post'
+                            : blogStatus === 'Published'
+                              ? 'Publish Post'
+                              : 'Save as Draft'}
                       </button>
                     </div>
                   </div>
@@ -3238,7 +3393,7 @@ export function AdminPortalPage({
                 </dl>
               </div>
 
-              {isSuperAdmin ? (
+              {canManageUsers ? (
                 <>
                   {/* Create Employee Account Without Sharing Owner Email */}
                   <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
@@ -3247,10 +3402,10 @@ export function AdminPortalPage({
                         <UserPlus className="w-5 h-5 text-slate-900" aria-hidden="true" />
                         <div>
                           <h2 className="font-display text-lg font-bold text-slate-950">
-                            Authorize Employee Portal Login (No Owner Email Shared)
+                            Authorize Employee Portal Login (Owner Only)
                           </h2>
                           <p className="text-xs text-slate-500">
-                            Authorize your employee&apos;s own Gmail instantly or generate a standalone Staff Username &amp; Password — they never receive your Gmail access.
+                            Only {PRIMARY_ADMIN_EMAIL} can add, edit, or delete staff accounts — regardless of Super Admin role.
                           </p>
                         </div>
                       </div>
@@ -3526,6 +3681,98 @@ export function AdminPortalPage({
                     )}
                   </div>
 
+                  {/* Inline Edit Staff Modal/Panel (Owner Only) */}
+                  {editingStaffTarget && (
+                    <form
+                      onSubmit={handleSaveEditStaff}
+                      className="bg-amber-50/70 border border-amber-300 rounded-xl p-5 space-y-3 text-xs"
+                    >
+                      <div className="flex items-center justify-between">
+                        <h3 className="font-display text-sm font-bold text-slate-950">
+                          Edit Staff Account ({editingStaffTarget.loginLabel})
+                        </h3>
+                        <button
+                          type="button"
+                          onClick={() => setEditingStaffTarget(null)}
+                          className="p-1 text-slate-500 hover:text-slate-900 cursor-pointer"
+                          aria-label="Cancel staff edit"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div>
+                          <label htmlFor="edit-staff-name" className="block font-semibold text-slate-700 mb-1">
+                            Full Name *
+                          </label>
+                          <input
+                            id="edit-staff-name"
+                            type="text"
+                            required
+                            value={editingStaffTarget.fullName}
+                            onChange={(e) =>
+                              setEditingStaffTarget((prev) =>
+                                prev ? { ...prev, fullName: e.target.value } : null
+                              )
+                            }
+                            className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg"
+                          />
+                        </div>
+                        <div>
+                          <label htmlFor="edit-staff-role" className="block font-semibold text-slate-700 mb-1">
+                            Role
+                          </label>
+                          <select
+                            id="edit-staff-role"
+                            value={editingStaffTarget.role}
+                            onChange={(e) =>
+                              setEditingStaffTarget((prev) =>
+                                prev ? { ...prev, role: e.target.value as StaffRole } : null
+                              )
+                            }
+                            className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg"
+                          >
+                            <option value="Export Coordinator">Export Coordinator</option>
+                            <option value="Blog Editor">Blog Editor</option>
+                            <option value="Super Admin">Super Admin</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label htmlFor="edit-staff-desk" className="block font-semibold text-slate-700 mb-1">
+                            Office / Desk
+                          </label>
+                          <input
+                            id="edit-staff-desk"
+                            type="text"
+                            value={editingStaffTarget.portDesk}
+                            onChange={(e) =>
+                              setEditingStaffTarget((prev) =>
+                                prev ? { ...prev, portDesk: e.target.value } : null
+                              )
+                            }
+                            className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg"
+                          />
+                        </div>
+                      </div>
+                      <div className="flex justify-end gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => setEditingStaffTarget(null)}
+                          className="px-4 py-2 font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="submit"
+                          disabled={savingStaffEdit}
+                          className="px-4 py-2 font-semibold text-white bg-[#B91C1C] hover:bg-[#991B1B] rounded-lg cursor-pointer disabled:opacity-60"
+                        >
+                          {savingStaffEdit ? 'Saving...' : 'Save Changes'}
+                        </button>
+                      </div>
+                    </form>
+                  )}
+
                   {/* Cloud Staff Directory Table */}
                   <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
                     <div className="px-5 py-4 border-b border-slate-200">
@@ -3578,15 +3825,35 @@ export function AdminPortalPage({
                               </td>
                               <td className="py-3 px-4 text-right whitespace-nowrap">
                                 {inv.email !== firebaseUser.email?.toLowerCase() ? (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleDeleteStaffInvite(inv.id)}
-                                    aria-label={`Revoke access ${inv.fullName}`}
-                                    className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-[#B91C1C] bg-red-50 hover:bg-red-100 rounded cursor-pointer"
-                                  >
-                                    <Trash2 className="w-3 h-3" aria-hidden="true" />
-                                    <span>Revoke</span>
-                                  </button>
+                                  <div className="inline-flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setEditingStaffTarget({
+                                          kind: 'invite',
+                                          id: inv.id,
+                                          loginLabel: inv.email,
+                                          fullName: inv.fullName,
+                                          role: inv.role,
+                                          portDesk: inv.portDesk || 'Yokohama Export Desk',
+                                        })
+                                      }
+                                      aria-label={`Edit ${inv.fullName}`}
+                                      className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded cursor-pointer"
+                                    >
+                                      <Edit3 className="w-3 h-3" aria-hidden="true" />
+                                      <span>Edit</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeleteStaffInvite(inv.id)}
+                                      aria-label={`Revoke access ${inv.fullName}`}
+                                      className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-[#B91C1C] bg-red-50 hover:bg-red-100 rounded cursor-pointer"
+                                    >
+                                      <Trash2 className="w-3 h-3" aria-hidden="true" />
+                                      <span>Delete</span>
+                                    </button>
+                                  </div>
                                 ) : (
                                   <span className="font-mono text-[11px] text-slate-400">
                                     Current
@@ -3611,15 +3878,35 @@ export function AdminPortalPage({
                               </td>
                               <td className="py-3 px-4 text-right whitespace-nowrap">
                                 {u.uid !== firebaseUser.uid ? (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleDeleteCloudAdmin(u.uid)}
-                                    aria-label={`Revoke access ${u.fullName}`}
-                                    className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-[#B91C1C] bg-red-50 hover:bg-red-100 rounded cursor-pointer"
-                                  >
-                                    <Trash2 className="w-3 h-3" aria-hidden="true" />
-                                    <span>Revoke</span>
-                                  </button>
+                                  <div className="inline-flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setEditingStaffTarget({
+                                          kind: 'admin',
+                                          id: u.uid,
+                                          loginLabel: u.username || u.email,
+                                          fullName: u.fullName,
+                                          role: u.role,
+                                          portDesk: u.portDesk || 'Yokohama Export Desk',
+                                        })
+                                      }
+                                      aria-label={`Edit ${u.fullName}`}
+                                      className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded cursor-pointer"
+                                    >
+                                      <Edit3 className="w-3 h-3" aria-hidden="true" />
+                                      <span>Edit</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeleteCloudAdmin(u.uid)}
+                                      aria-label={`Revoke access ${u.fullName}`}
+                                      className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-[#B91C1C] bg-red-50 hover:bg-red-100 rounded cursor-pointer"
+                                    >
+                                      <Trash2 className="w-3 h-3" aria-hidden="true" />
+                                      <span>Delete</span>
+                                    </button>
+                                  </div>
                                 ) : (
                                   <span className="font-mono text-[11px] text-slate-400">
                                     Current
@@ -3634,8 +3921,13 @@ export function AdminPortalPage({
                   </div>
                 </>
               ) : (
-                <div className="bg-white border border-slate-200 rounded-xl p-5 text-xs text-slate-600">
-                  Only the Store Owner / Super Admin can add or revoke employee login accounts.
+                <div className="bg-white border border-slate-200 rounded-xl p-5 text-xs text-slate-600 space-y-1">
+                  <p className="font-semibold text-slate-900">
+                    Owner-Only User Management
+                  </p>
+                  <p>
+                    Only the Store Owner (<span className="font-mono font-semibold text-slate-800">{PRIMARY_ADMIN_EMAIL}</span>) can add, edit, or delete employee login accounts, regardless of Super Admin role.
+                  </p>
                 </div>
               )}
             </div>

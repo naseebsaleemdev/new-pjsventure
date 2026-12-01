@@ -6,6 +6,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   GitCompareArrows,
+  Heart,
   LayoutGrid,
   List,
   MapPin,
@@ -23,6 +24,7 @@ import { ClientTrustCarousel } from './components/ClientTrustCarousel';
 import { ComparePage } from './components/ComparePage';
 import { ContactPage } from './components/ContactPage';
 import { ExportProcessSection } from './components/ExportProcessSection';
+import { FavoritesPage } from './components/FavoritesPage';
 import { FloatingWhatsApp } from './components/FloatingWhatsApp';
 import { Footer } from './components/Footer';
 import {
@@ -42,6 +44,7 @@ import { HowToBuyPage } from './components/HowToBuyPage';
 import { InquiryDrawer } from './components/InquiryDrawer';
 import { Navbar } from './components/Navbar';
 import { PortalSearchHero } from './components/PortalSearchHero';
+import { PortDealsPage } from './components/PortDealsPage';
 import {
   DiscountBracket,
   PortalSidebar,
@@ -54,7 +57,6 @@ import {
   matchesSpecialCategory,
   matchesStockCountry,
 } from './components/PortalSidebar';
-import { PortBalancePage } from './components/PortBalancePage';
 import { UsedCarsPage } from './components/UsedCarsPage';
 import { VehicleCard } from './components/VehicleCard';
 import { VehicleRowCard } from './components/VehicleRowCard';
@@ -99,7 +101,7 @@ import {
   detectPortSynchronously,
 } from './data/portDetector';
 import { VEHICLES } from './data/vehicles';
-import { auth } from './firebase';
+import { auth, isPrimaryOwnerUser } from './firebase';
 import {
   BlogPost,
   BodyType,
@@ -120,6 +122,7 @@ type SortOption = 'fob-asc' | 'fob-desc' | 'year-desc' | 'mileage-asc';
 const QUERIES_STORAGE_KEY = 'pjs_venture_queries_v1';
 const CHASSIS_REPORTS_STORAGE_KEY = 'pjs_venture_chassis_reports_v1';
 const BLOG_STORAGE_KEY = 'pjs_venture_blogs_v1';
+const FAVORITES_STORAGE_KEY = 'pjs_venture_favorites_v1';
 
 const FOOTER_PAGE_SLUGS: FooterPageSlug[] = [
   'why-choose-us',
@@ -150,6 +153,7 @@ function parseLocationRoute(vehicles: Vehicle[]): PageRoute {
   const target = rawTarget.length > 1 ? rawTarget.replace(/\/+$/, '') : rawTarget;
 
   if (target === '/used-cars') return { name: 'used-cars' };
+  if (target === '/port-deals') return { name: 'port-deals' };
   if (target === '/port-balance') return { name: 'port-balance' };
   if (target.startsWith('/car/')) {
     const id = target.slice('/car/'.length);
@@ -158,6 +162,7 @@ function parseLocationRoute(vehicles: Vehicle[]): PageRoute {
     }
   }
   if (target === '/compare') return { name: 'compare' };
+  if (target === '/favorites') return { name: 'favorites' };
   if (target === '/auction') return { name: 'auction' };
   if (target === '/how-to-buy') return { name: 'how-to-buy' };
   if (target === '/ports') return { name: 'ports' };
@@ -169,9 +174,16 @@ function parseLocationRoute(vehicles: Vehicle[]): PageRoute {
   }
   if (target === '/vin-report') return { name: 'page', slug: 'chassis-check' };
   if (target.startsWith('/staff-portal') || target.startsWith('/admin')) {
-    if (target.includes('add-car')) return { name: 'admin', tab: 'add-car' };
+    const params = new URLSearchParams(window.location.search);
+    const editVehicleId = params.get('editVehicle') || undefined;
+    const editBlogPostId = params.get('editPost') || undefined;
+    if (editVehicleId || target.includes('add-car')) {
+      return { name: 'admin', tab: 'add-car', editVehicleId };
+    }
     if (target.includes('inventory')) return { name: 'admin', tab: 'inventory' };
-    if (target.includes('blog-posts')) return { name: 'admin', tab: 'blog-posts' };
+    if (editBlogPostId || target.includes('blog-posts')) {
+      return { name: 'admin', tab: 'blog-posts', editBlogPostId };
+    }
     if (target.includes('users')) return { name: 'admin', tab: 'users' };
     return { name: 'admin', tab: 'queries' };
   }
@@ -186,12 +198,16 @@ function routeToPath(route: PageRoute): string {
   switch (route.name) {
     case 'used-cars':
       return '/used-cars';
+    case 'port-deals':
+      return '/port-deals';
     case 'port-balance':
       return '/port-balance';
     case 'car':
       return `/car/${route.vehicleId}`;
     case 'compare':
       return '/compare';
+    case 'favorites':
+      return '/favorites';
     case 'auction':
       return '/auction';
     case 'how-to-buy':
@@ -206,10 +222,17 @@ function routeToPath(route: PageRoute): string {
       return `/blog/${route.slug}`;
     case 'page':
       return `/${route.slug}`;
-    case 'admin':
-      return route.tab && route.tab !== 'queries'
-        ? `/staff-portal/${route.tab}`
-        : '/staff-portal';
+    case 'admin': {
+      const base =
+        route.tab && route.tab !== 'queries'
+          ? `/staff-portal/${route.tab}`
+          : '/staff-portal';
+      const params = new URLSearchParams();
+      if (route.editVehicleId) params.set('editVehicle', route.editVehicleId);
+      if (route.editBlogPostId) params.set('editPost', route.editBlogPostId);
+      const qs = params.toString();
+      return qs ? `${base}?${qs}` : base;
+    }
     default:
       return '/';
   }
@@ -238,6 +261,7 @@ export default function App() {
   const [firebaseAuthReady, setFirebaseAuthReady] = useState<boolean>(false);
   const [isFirebaseAdmin, setIsFirebaseAdmin] = useState<boolean>(false);
   const [isSuperAdmin, setIsSuperAdmin] = useState<boolean>(false);
+  const [isPrimaryOwner, setIsPrimaryOwner] = useState<boolean>(false);
   const isFirebaseAdminRef = useRef<boolean>(false);
 
   const [cloudLoaded, setCloudLoaded] = useState<boolean>(false);
@@ -357,6 +381,7 @@ export default function App() {
         setIsFirebaseAdmin(adminOk);
         isFirebaseAdminRef.current = adminOk;
         setIsSuperAdmin(profile?.role === 'Super Admin');
+        setIsPrimaryOwner(isPrimaryOwnerUser(user));
         if (profile) {
           setStaffUser({
             id: profile.uid,
@@ -373,6 +398,7 @@ export default function App() {
       } else {
         setIsFirebaseAdmin(false);
         setIsSuperAdmin(false);
+        setIsPrimaryOwner(false);
         isFirebaseAdminRef.current = false;
         setStaffUser(null);
       }
@@ -586,7 +612,7 @@ export default function App() {
     }
   };
 
-  const handleRedetectPort = async () => {
+  const handleRedetectPort = async (): Promise<DestinationPort> => {
     setIsDetectingPort(true);
     try {
       localStorage.removeItem('pjs_port_manual');
@@ -598,15 +624,38 @@ export default function App() {
       const res = await detectNearestPortWithBrowserGeo();
       setSelectedPort(res.port);
       setDetectedLocationLabel(res.detected ? res.label : res.port.country);
+      return res.port;
     } finally {
       setIsDetectingPort(false);
     }
   };
 
-  // Multi-Unit Inquiry Cart & Compare Selection
+  // Multi-Unit Inquiry Cart, Compare & Favorites Selection
   const [inquiryList, setInquiryList] = useState<Vehicle[]>([]);
   const [isInquiryOpen, setIsInquiryOpen] = useState<boolean>(false);
   const [compareIds, setCompareIds] = useState<string[]>([]);
+  const [favoriteIds, setFavoriteIds] = useState<string[]>(() => {
+    try {
+      const saved = localStorage.getItem(FAVORITES_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          return parsed.filter((id): id is string => typeof id === 'string');
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return [];
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(FAVORITES_STORAGE_KEY, JSON.stringify(favoriteIds));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [favoriteIds]);
 
   const compareVehicles = useMemo(
     () =>
@@ -614,6 +663,19 @@ export default function App() {
         .map((id) => vehicles.find((v) => v.id === id))
         .filter((v): v is Vehicle => Boolean(v)),
     [compareIds, vehicles]
+  );
+
+  const favoriteVehicles = useMemo(
+    () =>
+      favoriteIds
+        .map((id) => vehicles.find((v) => v.id === id))
+        .filter((v): v is Vehicle => Boolean(v)),
+    [favoriteIds, vehicles]
+  );
+
+  const activeFavoriteIds = useMemo(
+    () => favoriteVehicles.map((v) => v.id),
+    [favoriteVehicles]
   );
 
   const isPortBalanceVehicle = (v: Vehicle) =>
@@ -705,6 +767,27 @@ export default function App() {
     });
   };
 
+  const toggleFavoriteVehicle = (vehicle: Vehicle) => {
+    setFavoriteIds((prev) =>
+      prev.includes(vehicle.id)
+        ? prev.filter((id) => id !== vehicle.id)
+        : [vehicle.id, ...prev]
+    );
+  };
+
+  const clearFavorites = () => {
+    setFavoriteIds([]);
+  };
+
+  const handleAddAllToInquiry = (items: Vehicle[]) => {
+    setInquiryList((prev) => {
+      const existing = new Set(prev.map((v) => v.id));
+      const toAdd = items.filter((v) => !existing.has(v.id));
+      return [...prev, ...toAdd];
+    });
+    setIsInquiryOpen(true);
+  };
+
   const handleQuickQuote = (vehicle: Vehicle) => {
     setInquiryList((prev) =>
       prev.some((item) => item.id === vehicle.id) ? prev : [...prev, vehicle]
@@ -715,6 +798,16 @@ export default function App() {
   const handleOpenVehicleSinglePage = (vehicle: Vehicle) => {
     navigate({ name: 'car', vehicleId: vehicle.id });
   };
+
+  const handleEditVehiclePost = isFirebaseAdmin
+    ? (vehicle: Vehicle) =>
+        navigate({ name: 'admin', tab: 'add-car', editVehicleId: vehicle.id })
+    : undefined;
+
+  const handleEditBlogPost = isFirebaseAdmin
+    ? (post: BlogPost) =>
+        navigate({ name: 'admin', tab: 'blog-posts', editBlogPostId: post.id })
+    : undefined;
 
   const handleAddPortalQuery = (
     payload: Omit<PortalQuery, 'id' | 'referenceId' | 'status' | 'createdAt'>
@@ -934,13 +1027,23 @@ export default function App() {
       <Navbar
         currentRoute={route}
         inquiryCount={inquiryList.length}
+        favoriteCount={activeFavoriteIds.length}
+        selectedPort={selectedPort}
+        shippingMethod={shippingMethod}
+        isDetectingPort={isDetectingPort}
+        detectedLocationLabel={detectedLocationLabel}
+        japanStockCount={japanYardVehicles.length}
+        portBalanceCount={portBalanceVehicles.length}
         onNavigate={navigate}
         onOpenInquiry={() => setIsInquiryOpen(true)}
+        onSelectPort={handleSelectPortManual}
+        onRedetectPort={handleRedetectPort}
+        onChangeShippingMethod={setShippingMethod}
       />
 
-      {/* Portal CIF & Destination Utility Bar (Shown on customer storefront pages) */}
+      {/* Portal CIF & Destination Utility Bar (Desktop & tablet; mobile uses slide-over sidebar) */}
       {route.name !== 'admin' && (
-        <div className="bg-[#0F172A] text-slate-200 border-b border-slate-800">
+        <div className="hidden md:block bg-[#0F172A] text-slate-200 border-b border-slate-800">
           <div className="max-w-[1400px] mx-auto px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
             <div className="flex flex-wrap items-center gap-4">
               <span className="font-mono text-slate-300 tabular-nums">
@@ -951,10 +1054,24 @@ export default function App() {
               </span>
               <button
                 type="button"
-                onClick={() => navigate({ name: 'port-balance' })}
+                onClick={() => navigate({ name: 'port-deals' })}
                 className="font-semibold text-amber-300 hover:text-amber-200 underline underline-offset-4 decoration-amber-400/50 cursor-pointer tabular-nums"
               >
-                Port Balance Cars ({portBalanceVehicles.length} Units) →
+                Port Deals ({portBalanceVehicles.length} Units) →
+              </button>
+              <span aria-hidden="true" className="text-slate-600">
+                |
+              </span>
+              <button
+                type="button"
+                onClick={() => navigate({ name: 'favorites' })}
+                className="inline-flex items-center gap-1.5 font-semibold text-rose-300 hover:text-rose-200 cursor-pointer tabular-nums"
+              >
+                <Heart
+                  className={`w-3.5 h-3.5 ${activeFavoriteIds.length > 0 ? 'fill-rose-400 text-rose-400' : ''}`}
+                  aria-hidden="true"
+                />
+                <span>Favorites ({activeFavoriteIds.length})</span>
               </button>
               <span aria-hidden="true" className="hidden sm:inline text-slate-600">
                 |
@@ -1152,7 +1269,7 @@ export default function App() {
                     onChangeYearFrom={setYearFrom}
                     onChangeMaxFob={setMaxFob}
                     onChangeYard={setSelectedYard}
-                    onOpenPortBalance={() => navigate({ name: 'port-balance' })}
+                    onOpenPortBalance={() => navigate({ name: 'port-deals' })}
                     onChangeSearchQuery={setSearchQuery}
                     onResetFilters={handleResetFilters}
                   />
@@ -1170,6 +1287,17 @@ export default function App() {
                       </div>
 
                       <div className="flex flex-wrap items-center gap-3">
+                        {activeFavoriteIds.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => navigate({ name: 'favorites' })}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#B91C1C] bg-red-50 hover:bg-red-100 border border-[#B91C1C]/30 rounded-lg transition-colors whitespace-nowrap cursor-pointer tabular-nums"
+                          >
+                            <Heart className="w-3.5 h-3.5 fill-[#B91C1C]" aria-hidden="true" />
+                            <span>Favorites ({activeFavoriteIds.length})</span>
+                          </button>
+                        )}
+
                         {compareVehicles.length > 0 && (
                           <button
                             type="button"
@@ -1252,10 +1380,13 @@ export default function App() {
                               includeInsurance={includeInsurance}
                               isInInquiry={inquiryList.some((item) => item.id === vehicle.id)}
                               isInCompare={compareIds.includes(vehicle.id)}
+                              isFavorite={activeFavoriteIds.includes(vehicle.id)}
                               onInspect={handleOpenVehicleSinglePage}
                               onToggleInquiry={toggleInquiryVehicle}
                               onToggleCompare={toggleCompareVehicle}
+                              onToggleFavorite={toggleFavoriteVehicle}
                               onQuickQuote={handleQuickQuote}
+                              onEdit={handleEditVehiclePost}
                             />
                           ))}
                         </div>
@@ -1270,10 +1401,13 @@ export default function App() {
                               includeInsurance={includeInsurance}
                               isInInquiry={inquiryList.some((item) => item.id === vehicle.id)}
                               isInCompare={compareIds.includes(vehicle.id)}
+                              isFavorite={activeFavoriteIds.includes(vehicle.id)}
                               onInspect={handleOpenVehicleSinglePage}
                               onToggleInquiry={toggleInquiryVehicle}
                               onToggleCompare={toggleCompareVehicle}
+                              onToggleFavorite={toggleFavoriteVehicle}
                               onQuickQuote={handleQuickQuote}
+                              onEdit={handleEditVehiclePost}
                             />
                           ))}
                         </div>
@@ -1304,7 +1438,7 @@ export default function App() {
                       <div className="bg-white border border-slate-200 rounded-xl px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                         <div>
                           <h2 className="font-display text-lg font-bold text-slate-950">
-                            Port Balance Cars (Arrived &amp; In Transit)
+                            Port Deals (Arrived &amp; In Transit)
                           </h2>
                           <p className="text-xs text-slate-500">
                             Dedicated destination port units — reserve with Booking Deposit and settle remaining Port Balance on arrival.
@@ -1312,10 +1446,10 @@ export default function App() {
                         </div>
                         <button
                           type="button"
-                          onClick={() => navigate({ name: 'port-balance' })}
+                          onClick={() => navigate({ name: 'port-deals' })}
                           className="text-xs font-semibold text-[#B91C1C] hover:underline whitespace-nowrap cursor-pointer"
                         >
-                          View All Port Balance Cars ({portBalanceVehicles.length}) →
+                          View All Port Deals ({portBalanceVehicles.length}) →
                         </button>
                       </div>
 
@@ -1329,10 +1463,13 @@ export default function App() {
                             includeInsurance={includeInsurance}
                             isInInquiry={inquiryList.some((item) => item.id === vehicle.id)}
                             isInCompare={compareIds.includes(vehicle.id)}
+                            isFavorite={activeFavoriteIds.includes(vehicle.id)}
                             onInspect={handleOpenVehicleSinglePage}
                             onToggleInquiry={toggleInquiryVehicle}
                             onToggleCompare={toggleCompareVehicle}
+                            onToggleFavorite={toggleFavoriteVehicle}
                             onQuickQuote={handleQuickQuote}
+                            onEdit={handleEditVehiclePost}
                           />
                         ))}
                       </div>
@@ -1379,6 +1516,7 @@ export default function App() {
             includeInsurance={includeInsurance}
             inquiryList={inquiryList}
             compareIds={compareIds}
+            favoriteIds={activeFavoriteIds}
             onChangeMake={setSelectedMake}
             onChangeBodyType={setSelectedBodyType}
             onChangeFuel={setSelectedFuel}
@@ -1396,23 +1534,32 @@ export default function App() {
             onInspectVehicle={handleOpenVehicleSinglePage}
             onToggleInquiry={toggleInquiryVehicle}
             onToggleCompare={toggleCompareVehicle}
+            onToggleFavorite={toggleFavoriteVehicle}
             onQuickQuote={handleQuickQuote}
+            onEditVehicle={handleEditVehiclePost}
             onNavigate={navigate}
           />
         )}
 
-        {route.name === 'port-balance' && (
-          <PortBalancePage
+        {(route.name === 'port-deals' || route.name === 'port-balance') && (
+          <PortDealsPage
             portBalanceVehicles={portBalanceVehicles}
             selectedPort={selectedPort}
+            isDetectingPort={isDetectingPort}
+            detectedLocationLabel={detectedLocationLabel}
             shippingMethod={shippingMethod}
             includeInsurance={includeInsurance}
             inquiryList={inquiryList}
             compareIds={compareIds}
+            favoriteIds={activeFavoriteIds}
+            onSelectGlobalPort={handleSelectPortManual}
+            onDetectNearbyPort={handleRedetectPort}
             onInspectVehicle={handleOpenVehicleSinglePage}
             onToggleInquiry={toggleInquiryVehicle}
             onToggleCompare={toggleCompareVehicle}
+            onToggleFavorite={toggleFavoriteVehicle}
             onQuickQuote={handleQuickQuote}
+            onEditVehicle={handleEditVehiclePost}
             onNavigate={navigate}
           />
         )}
@@ -1426,11 +1573,13 @@ export default function App() {
             includeInsurance={includeInsurance}
             isInInquiry={inquiryList.some((item) => item.id === activeSingleVehicle.id)}
             isInCompare={compareIds.includes(activeSingleVehicle.id)}
+            isFavorite={activeFavoriteIds.includes(activeSingleVehicle.id)}
             onChangePort={handleSelectPortManual}
             onChangeShippingMethod={setShippingMethod}
             onChangeInsurance={setIncludeInsurance}
             onToggleInquiry={toggleInquiryVehicle}
             onToggleCompare={toggleCompareVehicle}
+            onToggleFavorite={toggleFavoriteVehicle}
             onSubmitDirectQuery={handleAddPortalQuery}
             onSelectVehicle={handleOpenVehicleSinglePage}
             onInspectChassis={(chassisCode) => {
@@ -1442,6 +1591,7 @@ export default function App() {
               setSelectedMake(make);
               navigate({ name: 'used-cars' });
             }}
+            onEditVehicle={handleEditVehiclePost}
             onGoHome={() => navigate({ name: 'home' })}
             onBackToStock={() => navigate({ name: 'used-cars' })}
           />
@@ -1494,6 +1644,26 @@ export default function App() {
             onInspectVehicle={handleOpenVehicleSinglePage}
             onToggleInquiry={toggleInquiryVehicle}
             onBackToStock={() => navigate({ name: 'home' })}
+          />
+        )}
+
+        {route.name === 'favorites' && (
+          <FavoritesPage
+            vehicles={favoriteVehicles}
+            selectedPort={selectedPort}
+            shippingMethod={shippingMethod}
+            includeInsurance={includeInsurance}
+            inquiryList={inquiryList}
+            compareIds={compareIds}
+            onInspectVehicle={handleOpenVehicleSinglePage}
+            onToggleInquiry={toggleInquiryVehicle}
+            onToggleCompare={toggleCompareVehicle}
+            onToggleFavorite={toggleFavoriteVehicle}
+            onClearFavorites={clearFavorites}
+            onAddAllToInquiry={handleAddAllToInquiry}
+            onQuickQuote={handleQuickQuote}
+            onEditVehicle={handleEditVehiclePost}
+            onNavigate={navigate}
           />
         )}
 
@@ -1581,6 +1751,7 @@ export default function App() {
           <BlogListPage
             posts={blogPosts}
             onOpenPost={(post) => navigate({ name: 'blog-post', slug: post.slug })}
+            onEditPost={handleEditBlogPost}
             onNavigate={navigate}
           />
         )}
@@ -1596,6 +1767,7 @@ export default function App() {
                 <BlogListPage
                   posts={blogPosts}
                   onOpenPost={(post) => navigate({ name: 'blog-post', slug: post.slug })}
+                  onEditPost={handleEditBlogPost}
                   onNavigate={navigate}
                 />
               );
@@ -1605,6 +1777,7 @@ export default function App() {
                 post={targetPost}
                 allPosts={blogPosts}
                 onOpenPost={(post) => navigate({ name: 'blog-post', slug: post.slug })}
+                onEditPost={handleEditBlogPost}
                 onNavigate={navigate}
               />
             );
@@ -1613,6 +1786,11 @@ export default function App() {
         {route.name === 'admin' && (
           <AdminPortalPage
             initialTab={route.tab}
+            editVehicleId={route.editVehicleId}
+            editBlogPostId={route.editBlogPostId}
+            onClearRouteEdit={() =>
+              navigate({ name: 'admin', tab: route.tab })
+            }
             vehicles={vehicles}
             queries={queries}
             blogPosts={blogPosts}
@@ -1620,6 +1798,7 @@ export default function App() {
             firebaseAuthReady={firebaseAuthReady}
             isFirebaseAdmin={isFirebaseAdmin}
             isSuperAdmin={isSuperAdmin}
+            isPrimaryOwner={isPrimaryOwner}
             cloudInitialized={cloudInitialized}
             currentUser={staffUser}
             onSyncLocalToCloud={handleSyncLocalToCloud}
@@ -1631,21 +1810,47 @@ export default function App() {
             onUpdateQueryStatus={handleUpdateQueryStatus}
             onDeleteQuery={handleDeleteQuery}
             onClearAllQueries={handleClearAllQueries}
-            onAddBlogPost={(post) => {
+            onAddBlogPost={async (post) => {
               hadCloudBlogsRef.current = true;
               setBlogPosts((prev) => [post, ...prev]);
               if (isFirebaseAdminRef.current) {
-                void saveBlogPostToFirestore(post).catch(() => {});
+                try {
+                  await saveBlogPostToFirestore(post);
+                  return { savedToServer: true, savedToDevice: true };
+                } catch (err) {
+                  return {
+                    savedToServer: false,
+                    savedToDevice: true,
+                    error:
+                      err instanceof Error
+                        ? err.message
+                        : 'Could not sync blog post to Firestore.',
+                  };
+                }
               }
+              return { savedToServer: false, savedToDevice: true };
             }}
-            onUpdateBlogPost={(updated) => {
+            onUpdateBlogPost={async (updated) => {
               hadCloudBlogsRef.current = true;
               setBlogPosts((prev) =>
                 prev.map((p) => (p.id === updated.id ? updated : p))
               );
               if (isFirebaseAdminRef.current) {
-                void saveBlogPostToFirestore(updated).catch(() => {});
+                try {
+                  await saveBlogPostToFirestore(updated);
+                  return { savedToServer: true, savedToDevice: true };
+                } catch (err) {
+                  return {
+                    savedToServer: false,
+                    savedToDevice: true,
+                    error:
+                      err instanceof Error
+                        ? err.message
+                        : 'Could not sync updated blog post to Firestore.',
+                  };
+                }
               }
+              return { savedToServer: false, savedToDevice: true };
             }}
             onDeleteBlogPost={(id) => {
               hadCloudBlogsRef.current = true;

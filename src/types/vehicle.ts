@@ -48,9 +48,11 @@ export type FooterPageSlug =
 export type PageRoute =
   | { name: 'home' }
   | { name: 'used-cars' }
+  | { name: 'port-deals' }
   | { name: 'port-balance' }
   | { name: 'car'; vehicleId: string }
   | { name: 'compare' }
+  | { name: 'favorites' }
   | { name: 'auction' }
   | { name: 'how-to-buy' }
   | { name: 'ports' }
@@ -66,6 +68,8 @@ export type PageRoute =
         | 'inventory'
         | 'blog-posts'
         | 'users';
+      editVehicleId?: string;
+      editBlogPostId?: string;
     };
 
 export type StaffRole = 'Super Admin' | 'Export Coordinator' | 'Blog Editor';

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type MouseEvent, type TouchEvent } from 'react';
-import { Camera, Car, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Camera, Car, ChevronLeft, ChevronRight, Heart } from 'lucide-react';
 import { fetchVehicleGalleryFromFirestore } from '../data/firebaseStore';
 import { MAX_VEHICLE_GALLERY_PHOTOS, Vehicle } from '../types/vehicle';
 
@@ -8,6 +8,8 @@ interface VehicleImageCarouselProps {
   onInspect: (vehicle: Vehicle) => void;
   containerClassName: string;
   showCameraCounter?: boolean;
+  isFavorite?: boolean;
+  onToggleFavorite?: (vehicle: Vehicle) => void;
 }
 
 export function VehicleImageCarousel({
@@ -15,6 +17,8 @@ export function VehicleImageCarousel({
   onInspect,
   containerClassName,
   showCameraCounter = true,
+  isFavorite = false,
+  onToggleFavorite,
 }: VehicleImageCarouselProps) {
   const inlinePhotos = (
     vehicle.galleryImages && vehicle.galleryImages.length > 0
@@ -188,6 +192,33 @@ export function VehicleImageCarousel({
             })}
           </div>
         </>
+      )}
+
+      {onToggleFavorite && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onToggleFavorite(vehicle);
+          }}
+          aria-pressed={isFavorite}
+          aria-label={
+            isFavorite
+              ? `Remove ${vehicle.year} ${vehicle.make} ${vehicle.model} from favorites`
+              : `Add ${vehicle.year} ${vehicle.make} ${vehicle.model} to favorites`
+          }
+          title={isFavorite ? 'Remove from Favorites' : 'Add to Favorites'}
+          className={`absolute top-2.5 right-2.5 z-10 w-8 h-8 rounded-full shadow-sm border flex items-center justify-center transition-all cursor-pointer ${
+            isFavorite
+              ? 'bg-white border-[#B91C1C]/30 text-[#B91C1C]'
+              : 'bg-white/90 hover:bg-white border-slate-200/80 text-slate-700 hover:text-[#B91C1C]'
+          }`}
+        >
+          <Heart
+            className={`w-4 h-4 ${isFavorite ? 'fill-[#B91C1C]' : ''}`}
+            aria-hidden="true"
+          />
+        </button>
       )}
 
       {showCameraCounter && (

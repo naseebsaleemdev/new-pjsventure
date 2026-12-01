@@ -6,27 +6,50 @@ import {
   ClipboardList,
   FileSearch,
   Gavel,
+  Heart,
   Home,
+  MapPin,
   Menu,
   Newspaper,
   Phone,
   Ship,
   X,
 } from 'lucide-react';
-import { PageRoute } from '../types/vehicle';
+import { DESTINATION_PORTS } from '../data/ports';
+import { DestinationPort, PageRoute, ShippingMethod } from '../types/vehicle';
 
 interface NavbarProps {
   currentRoute: PageRoute;
   inquiryCount: number;
+  favoriteCount: number;
+  selectedPort: DestinationPort;
+  shippingMethod: ShippingMethod;
+  isDetectingPort: boolean;
+  detectedLocationLabel: string | null;
+  japanStockCount: number;
+  portBalanceCount: number;
   onNavigate: (route: PageRoute) => void;
   onOpenInquiry: () => void;
+  onSelectPort: (port: DestinationPort) => void;
+  onRedetectPort: () => void;
+  onChangeShippingMethod: (method: ShippingMethod) => void;
 }
 
 export function Navbar({
   currentRoute,
   inquiryCount,
+  favoriteCount,
+  selectedPort,
+  shippingMethod,
+  isDetectingPort,
+  detectedLocationLabel,
+  japanStockCount,
+  portBalanceCount,
   onNavigate,
   onOpenInquiry,
+  onSelectPort,
+  onRedetectPort,
+  onChangeShippingMethod,
 }: NavbarProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
@@ -75,6 +98,12 @@ export function Navbar({
       icon: Car,
     },
     {
+      route: { name: 'port-deals' },
+      label: 'Port Deals',
+      active: isRoute('port-deals') || isRoute('port-balance'),
+      icon: Ship,
+    },
+    {
       route: { name: 'auction' },
       label: 'Car Auction',
       active: isRoute('auction'),
@@ -107,10 +136,10 @@ export function Navbar({
     icon: typeof Ship;
   }> = [
     {
-      route: { name: 'port-balance' },
-      label: 'Port Balance Cars',
-      active: isRoute('port-balance'),
-      icon: Ship,
+      route: { name: 'favorites' },
+      label: favoriteCount > 0 ? `Saved Favorites (${favoriteCount})` : 'Saved Favorites',
+      active: isRoute('favorites'),
+      icon: Heart,
     },
     {
       route: { name: 'page', slug: 'chassis-check' },
@@ -153,10 +182,10 @@ export function Navbar({
             </button>
           </div>
 
-          {/* Zone 2: 5 concise single-line public navigation links */}
+          {/* Zone 2: 6 concise single-line public navigation links */}
           <nav
             aria-label="Primary Navigation"
-            className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-700"
+            className="hidden md:flex items-center gap-4 lg:gap-6 text-sm font-medium text-slate-700"
           >
             <button
               type="button"
@@ -168,6 +197,17 @@ export function Navbar({
               }`}
             >
               Used Cars
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate({ name: 'port-deals' })}
+              className={`transition-colors whitespace-nowrap shrink-0 cursor-pointer hover:text-[#B91C1C] ${
+                isRoute('port-deals') || isRoute('port-balance')
+                  ? 'text-[#B91C1C] font-semibold underline underline-offset-4 decoration-[#B91C1C]'
+                  : 'hover:underline underline-offset-4 decoration-[#B91C1C]/40'
+              }`}
+            >
+              Port Deals
             </button>
             <button
               type="button"
@@ -309,6 +349,109 @@ export function Navbar({
                 })}
               </div>
             </div>
+
+            {currentRoute.name !== 'admin' && (
+              <div className="pt-3 border-t border-slate-200">
+                <p className="px-3 mb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  Destination Port &amp; Shipping
+                </p>
+
+                <div className="bg-[#0F172A] text-slate-200 rounded-xl p-3.5 space-y-3 border border-slate-800">
+                  <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-800 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => handleMobileNavigate({ name: 'used-cars' })}
+                      className="font-mono text-slate-300 hover:text-white transition-colors cursor-pointer tabular-nums text-left"
+                    >
+                      Japan Stock:{' '}
+                      <strong className="text-white">{japanStockCount} Units</strong>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleMobileNavigate({ name: 'port-deals' })}
+                      className="font-semibold text-amber-300 hover:text-amber-200 underline underline-offset-4 decoration-amber-400/50 cursor-pointer tabular-nums whitespace-nowrap"
+                    >
+                      Port Deals ({portBalanceCount}) →
+                    </button>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="mobile-port-select"
+                      className="block text-[11px] font-medium text-slate-300"
+                    >
+                      Destination Port
+                    </label>
+                    <select
+                      id="mobile-port-select"
+                      value={selectedPort.id}
+                      onChange={(e) => {
+                        const found = DESTINATION_PORTS.find(
+                          (p) => p.id === e.target.value
+                        );
+                        if (found) onSelectPort(found);
+                      }}
+                      className="w-full px-2.5 py-2 text-xs font-medium bg-slate-800 border border-slate-700 rounded-lg text-white focus:outline-none focus:border-[#B91C1C]"
+                    >
+                      {DESTINATION_PORTS.map((port) => (
+                        <option key={port.id} value={port.id}>
+                          {port.portName}, {port.country} ({port.transitDays})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={onRedetectPort}
+                    disabled={isDetectingPort}
+                    title="Automatically detect your nearest destination port from your location"
+                    className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg text-emerald-300 disabled:opacity-60 cursor-pointer transition-colors"
+                  >
+                    <MapPin className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <span className="truncate">
+                      {isDetectingPort
+                        ? 'Detecting nearest port...'
+                        : detectedLocationLabel
+                          ? `Auto: ${detectedLocationLabel}`
+                          : 'Auto-Detect Nearest Port'}
+                    </span>
+                  </button>
+
+                  <div className="space-y-1.5">
+                    <p className="text-[11px] font-medium text-slate-300">
+                      Shipping Method
+                    </p>
+                    <div className="grid grid-cols-2 gap-1 p-1 bg-slate-800 border border-slate-700 rounded-lg">
+                      {(['Ro-Ro Vessel', 'Container (20ft)'] as ShippingMethod[]).map(
+                        (method) => (
+                          <button
+                            key={method}
+                            type="button"
+                            onClick={() => onChangeShippingMethod(method)}
+                            className={`py-1.5 px-2 text-[11px] font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                              shippingMethod === method
+                                ? 'bg-[#B91C1C] text-white'
+                                : 'text-slate-300 hover:text-white'
+                            }`}
+                          >
+                            {method === 'Ro-Ro Vessel' ? 'Ro-Ro' : '20ft Container'}
+                          </button>
+                        )
+                      )}
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => handleMobileNavigate({ name: 'ports' })}
+                    className="w-full pt-1 text-left text-[11px] font-medium text-slate-300 hover:text-white underline underline-offset-4 decoration-slate-600 cursor-pointer"
+                  >
+                    Global Shipping Ports &amp; Freight Schedule →
+                  </button>
+                </div>
+              </div>
+            )}
 
             <div className="pt-3 border-t border-slate-200">
               <p className="px-3 mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">

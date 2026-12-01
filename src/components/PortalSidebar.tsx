@@ -2,6 +2,7 @@ import { useState } from 'react';
 import {
   Accessibility,
   AlertTriangle,
+  Anchor,
   Bus,
   Car,
   ChevronDown,
@@ -9,9 +10,7 @@ import {
   Cog,
   Fuel,
   Gauge,
-  Globe,
   Leaf,
-  MapPin,
   Percent,
   Tag,
   Truck,
@@ -19,6 +18,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { BodyType, Vehicle } from '../types/vehicle';
+import { BrandLogo, CountryFlagIcon } from './SidebarIcons';
 
 export type PriceBracket =
   | 'all'
@@ -511,7 +511,6 @@ export function PortalSidebar({
                 selectedMake !== 'All' &&
                 selectedMake.trim().toUpperCase() === upperMake;
               const targetMakeValue = canonicalMakeByUpper.get(upperMake) || upperMake;
-              const monogram = upperMake.slice(0, 2);
 
               return (
                 <li key={upperMake}>
@@ -529,16 +528,7 @@ export function PortalSidebar({
                     }`}
                   >
                     <span className="flex items-center gap-2 min-w-0">
-                      <span
-                        aria-hidden="true"
-                        className={`w-5 h-5 rounded-full border text-[9px] font-bold flex items-center justify-center shrink-0 ${
-                          isSelected
-                            ? 'bg-[#B91C1C] text-white border-[#B91C1C]'
-                            : 'bg-slate-100 text-slate-600 border-slate-200'
-                        }`}
-                      >
-                        {monogram}
-                      </span>
+                      <BrandLogo make={upperMake} active={isSelected} />
                       <span className="truncate font-medium tracking-tight">
                         {upperMake}
                       </span>
@@ -824,7 +814,7 @@ export function PortalSidebar({
                     }`}
                   >
                     <span className="flex items-center gap-2">
-                      <Globe className="w-3.5 h-3.5 text-slate-400 shrink-0" aria-hidden="true" />
+                      <CountryFlagIcon country={country} />
                       <span>{country}</span>
                     </span>
                     <span
@@ -857,7 +847,7 @@ export function PortalSidebar({
                                 : 'bg-white text-slate-600 border-slate-200 hover:border-slate-300'
                             }`}
                           >
-                            <MapPin className="w-2.5 h-2.5" aria-hidden="true" />
+                            <Anchor className="w-2.5 h-2.5" aria-hidden="true" />
                             <span>
                               {yard} ({yCount})
                             </span>

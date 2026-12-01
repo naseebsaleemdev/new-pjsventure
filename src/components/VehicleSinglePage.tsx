@@ -6,8 +6,10 @@ import {
   ChevronLeft,
   ChevronRight,
   Copy,
+  Edit3,
   Expand,
   GitCompareArrows,
+  Heart,
   Printer,
   ShieldCheck,
   X,
@@ -29,17 +31,20 @@ interface VehicleSinglePageProps {
   includeInsurance: boolean;
   isInInquiry: boolean;
   isInCompare: boolean;
+  isFavorite?: boolean;
   onChangePort: (port: DestinationPort) => void;
   onChangeShippingMethod: (method: ShippingMethod) => void;
   onChangeInsurance: (include: boolean) => void;
   onToggleInquiry: (vehicle: Vehicle) => void;
   onToggleCompare: (vehicle: Vehicle) => void;
+  onToggleFavorite?: (vehicle: Vehicle) => void;
   onSubmitDirectQuery: (
     query: Omit<PortalQuery, 'id' | 'referenceId' | 'status' | 'createdAt'>
   ) => PortalQuery;
   onSelectVehicle: (vehicle: Vehicle) => void;
   onInspectChassis?: (chassisCode: string) => void;
   onFilterMake?: (make: string) => void;
+  onEditVehicle?: (vehicle: Vehicle) => void;
   onGoHome?: () => void;
   onBackToStock: () => void;
 }
@@ -61,15 +66,18 @@ export function VehicleSinglePage({
   includeInsurance,
   isInInquiry,
   isInCompare,
+  isFavorite = false,
   onChangePort,
   onChangeShippingMethod,
   onChangeInsurance,
   onToggleInquiry,
   onToggleCompare,
+  onToggleFavorite,
   onSubmitDirectQuery,
   onSelectVehicle,
   onInspectChassis,
   onFilterMake,
+  onEditVehicle,
   onGoHome,
   onBackToStock,
 }: VehicleSinglePageProps) {
@@ -279,6 +287,16 @@ export function VehicleSinglePage({
         </nav>
 
         <div className="flex flex-wrap items-center gap-2">
+          {onEditVehicle && (
+            <button
+              type="button"
+              onClick={() => onEditVehicle(vehicle)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#B91C1C] hover:bg-[#991B1B] rounded-lg cursor-pointer"
+            >
+              <Edit3 className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Edit Post</span>
+            </button>
+          )}
           {onInspectChassis && (
             <button
               type="button"
@@ -305,6 +323,24 @@ export function VehicleSinglePage({
               </>
             )}
           </button>
+          {onToggleFavorite && (
+            <button
+              type="button"
+              onClick={() => onToggleFavorite(vehicle)}
+              aria-pressed={isFavorite}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold border rounded-lg cursor-pointer transition-colors ${
+                isFavorite
+                  ? 'bg-[#B91C1C]/10 text-[#B91C1C] border-[#B91C1C]'
+                  : 'text-slate-700 bg-white border-slate-300 hover:bg-slate-50'
+              }`}
+            >
+              <Heart
+                className={`w-3.5 h-3.5 ${isFavorite ? 'fill-[#B91C1C]' : ''}`}
+                aria-hidden="true"
+              />
+              <span>{isFavorite ? 'Favorited' : 'Add to Favorites'}</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onToggleCompare(vehicle)}

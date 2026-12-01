@@ -78,7 +78,7 @@ export function PortalSearchHero({
               onClick={onOpenPortBalance}
               className="text-xs font-semibold text-[#B91C1C] hover:underline cursor-pointer tabular-nums"
             >
-              Separate Port Balance Cars ({portBalanceCount}) →
+              Port Deals ({portBalanceCount}) →
             </button>
             <button
               type="button"

@@ -24,6 +24,7 @@ import {
   emailToStaffInviteId,
   getStaffCreatorAuth,
   handleFirestoreError,
+  isPrimaryOwnerUser,
   OperationType,
   PRIMARY_ADMIN_EMAIL,
   staffLoginIdToEmail,
@@ -770,7 +771,16 @@ export async function saveChassisReportToFirestore(
   }
 }
 
+function assertPrimaryOwner(): void {
+  if (!isPrimaryOwnerUser(auth.currentUser)) {
+    throw new Error(
+      `Only the Store Owner (${PRIMARY_ADMIN_EMAIL}) can add, edit, or delete staff accounts.`
+    );
+  }
+}
+
 export async function fetchCloudAdmins(): Promise<CloudAdminRecord[]> {
+  assertPrimaryOwner();
   const path = 'admins';
   try {
     const snap = await getDocs(collection(db, 'admins'));
@@ -798,24 +808,50 @@ export async function addCloudAdmin(
   username?: string,
   portDesk?: string
 ): Promise<void> {
+  assertPrimaryOwner();
   const path = `admins/${adminUid}`;
   try {
     const payload: Record<string, unknown> = {
       uid: adminUid,
       email: email.trim().toLowerCase(),
-      fullName: fullName.trim(),
+      fullName: fullName.trim().slice(0, 120),
       role,
       createdAt: serverTimestamp(),
     };
     if (username && username.trim()) {
-      payload.username = username.trim().toLowerCase();
+      payload.username = username.trim().toLowerCase().slice(0, 60);
     }
     if (portDesk && portDesk.trim()) {
-      payload.portDesk = portDesk.trim();
+      payload.portDesk = portDesk.trim().slice(0, 80);
     }
     await setDoc(doc(db, 'admins', adminUid), payload);
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateCloudAdmin(
+  adminUid: string,
+  params: {
+    fullName: string;
+    role: StaffRole;
+    portDesk?: string;
+  }
+): Promise<void> {
+  assertPrimaryOwner();
+  const cleanName = params.fullName.trim().slice(0, 120);
+  if (!cleanName) {
+    throw new Error('Staff full name is required.');
+  }
+  const path = `admins/${adminUid}`;
+  try {
+    await updateDoc(doc(db, 'admins', adminUid), {
+      fullName: cleanName,
+      role: params.role,
+      portDesk: (params.portDesk || 'Yokohama Export Desk').trim().slice(0, 80),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 
@@ -826,6 +862,7 @@ export async function createEmployeeAccountWithPassword(params: {
   role: StaffRole;
   portDesk: string;
 }): Promise<CloudAdminRecord> {
+  assertPrimaryOwner();
   const cleanUsername = params.username
     .trim()
     .toLowerCase()
@@ -875,6 +912,7 @@ export async function createEmployeeAccountWithPassword(params: {
 }
 
 export async function removeCloudAdmin(adminUid: string): Promise<void> {
+  assertPrimaryOwner();
   const path = `admins/${adminUid}`;
   try {
     await deleteDoc(doc(db, 'admins', adminUid));
@@ -892,6 +930,7 @@ export interface StaffInviteRecord {
 }
 
 export async function fetchStaffInvites(): Promise<StaffInviteRecord[]> {
+  assertPrimaryOwner();
   const path = 'staff_invites';
   try {
     const snap = await getDocs(collection(db, 'staff_invites'));
@@ -916,6 +955,7 @@ export async function addStaffInvite(params: {
   role: StaffRole;
   portDesk?: string;
 }): Promise<StaffInviteRecord> {
+  assertPrimaryOwner();
   const normalizedEmail = params.email.trim().toLowerCase();
   if (
     normalizedEmail.length < 3 ||
@@ -963,7 +1003,33 @@ export async function addStaffInvite(params: {
   }
 }
 
+export async function updateStaffInvite(
+  inviteId: string,
+  params: {
+    fullName: string;
+    role: StaffRole;
+    portDesk?: string;
+  }
+): Promise<void> {
+  assertPrimaryOwner();
+  const cleanName = params.fullName.trim().slice(0, 120);
+  if (!cleanName) {
+    throw new Error('Staff full name is required.');
+  }
+  const path = `staff_invites/${inviteId}`;
+  try {
+    await updateDoc(doc(db, 'staff_invites', inviteId), {
+      fullName: cleanName,
+      role: params.role,
+      portDesk: (params.portDesk || 'Yokohama Export Desk').trim().slice(0, 80),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
 export async function removeStaffInvite(inviteId: string): Promise<void> {
+  assertPrimaryOwner();
   const path = `staff_invites/${inviteId}`;
   try {
     await deleteDoc(doc(db, 'staff_invites', inviteId));

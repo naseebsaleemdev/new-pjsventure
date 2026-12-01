@@ -2,6 +2,7 @@ import { useState } from 'react';
 import {
   ChevronRight,
   GitCompareArrows,
+  Heart,
   LayoutGrid,
   List,
   RotateCcw,
@@ -50,6 +51,7 @@ interface UsedCarsPageProps {
   includeInsurance: boolean;
   inquiryList: Vehicle[];
   compareIds: string[];
+  favoriteIds: string[];
   onChangeMake: (make: string) => void;
   onChangeBodyType: (body: BodyType) => void;
   onChangeFuel: (fuel: string) => void;
@@ -67,7 +69,9 @@ interface UsedCarsPageProps {
   onInspectVehicle: (vehicle: Vehicle) => void;
   onToggleInquiry: (vehicle: Vehicle) => void;
   onToggleCompare: (vehicle: Vehicle) => void;
+  onToggleFavorite: (vehicle: Vehicle) => void;
   onQuickQuote: (vehicle: Vehicle) => void;
+  onEditVehicle?: (vehicle: Vehicle) => void;
   onNavigate: (route: PageRoute) => void;
 }
 
@@ -115,6 +119,7 @@ export function UsedCarsPage({
   includeInsurance,
   inquiryList,
   compareIds,
+  favoriteIds,
   onChangeMake,
   onChangeBodyType,
   onChangeFuel,
@@ -132,7 +137,9 @@ export function UsedCarsPage({
   onInspectVehicle,
   onToggleInquiry,
   onToggleCompare,
+  onToggleFavorite,
   onQuickQuote,
+  onEditVehicle,
   onNavigate,
 }: UsedCarsPageProps) {
   const [viewMode, setViewMode] = useState<'list' | 'grid'>('list');
@@ -187,10 +194,10 @@ export function UsedCarsPage({
         <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
           <button
             type="button"
-            onClick={() => onNavigate({ name: 'port-balance' })}
+            onClick={() => onNavigate({ name: 'port-deals' })}
             className="px-4 py-2 text-xs font-semibold text-white bg-[#B91C1C] hover:bg-[#991B1B] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer tabular-nums"
           >
-            Port Balance Cars ({portBalanceCount}) →
+            Port Deals ({portBalanceCount}) →
           </button>
           <button
             type="button"
@@ -485,6 +492,17 @@ export function UsedCarsPage({
             </div>
 
             <div className="flex flex-wrap items-center gap-3">
+              {favoriteIds.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => onNavigate({ name: 'favorites' })}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#B91C1C] bg-red-50 hover:bg-red-100 border border-[#B91C1C]/30 rounded-lg transition-colors whitespace-nowrap cursor-pointer tabular-nums"
+                >
+                  <Heart className="w-3.5 h-3.5 fill-[#B91C1C]" aria-hidden="true" />
+                  <span>Favorites ({favoriteIds.length})</span>
+                </button>
+              )}
+
               {compareIds.length > 0 && (
                 <button
                   type="button"
@@ -557,10 +575,13 @@ export function UsedCarsPage({
                     includeInsurance={includeInsurance}
                     isInInquiry={inquiryList.some((item) => item.id === vehicle.id)}
                     isInCompare={compareIds.includes(vehicle.id)}
+                    isFavorite={favoriteIds.includes(vehicle.id)}
                     onInspect={onInspectVehicle}
                     onToggleInquiry={onToggleInquiry}
                     onToggleCompare={onToggleCompare}
+                    onToggleFavorite={onToggleFavorite}
                     onQuickQuote={onQuickQuote}
+                    onEdit={onEditVehicle}
                   />
                 ))}
               </div>
@@ -575,10 +596,13 @@ export function UsedCarsPage({
                     includeInsurance={includeInsurance}
                     isInInquiry={inquiryList.some((item) => item.id === vehicle.id)}
                     isInCompare={compareIds.includes(vehicle.id)}
+                    isFavorite={favoriteIds.includes(vehicle.id)}
                     onInspect={onInspectVehicle}
                     onToggleInquiry={onToggleInquiry}
                     onToggleCompare={onToggleCompare}
+                    onToggleFavorite={onToggleFavorite}
                     onQuickQuote={onQuickQuote}
+                    onEdit={onEditVehicle}
                   />
                 ))}
               </div>

@@ -1,11 +1,12 @@
 import { useState } from 'react';
-import { ArrowLeft, Check, ChevronRight, Copy } from 'lucide-react';
+import { ArrowLeft, Check, ChevronRight, Copy, Edit3 } from 'lucide-react';
 import { BlogPost, PageRoute } from '../types/vehicle';
 
 interface BlogSinglePageProps {
   post: BlogPost;
   allPosts: BlogPost[];
   onOpenPost: (post: BlogPost) => void;
+  onEditPost?: (post: BlogPost) => void;
   onNavigate: (route: PageRoute) => void;
 }
 
@@ -13,6 +14,7 @@ export function BlogSinglePage({
   post,
   allPosts,
   onOpenPost,
+  onEditPost,
   onNavigate,
 }: BlogSinglePageProps) {
   const [copied, setCopied] = useState(false);
@@ -68,7 +70,17 @@ export function BlogSinglePage({
           </span>
         </nav>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {onEditPost && (
+            <button
+              type="button"
+              onClick={() => onEditPost(post)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#B91C1C] hover:bg-[#991B1B] rounded-lg cursor-pointer"
+            >
+              <Edit3 className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Edit Post</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={handleCopyUrl}
