@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import {
+  Anchor,
+  Calendar,
   Car,
   Check,
   ChevronLeft,
@@ -18,6 +20,10 @@ import {
   ShippingMethod,
   Vehicle,
 } from '../types/vehicle';
+import { getPortArrivalSummary } from '../utils/portSchedule';
+import { useNormalizedVehicleImage } from '../utils/vehicleImageTools';
+import { PortPickupTracker } from './PortPickupTracker';
+import { VehicleWatermark } from './VehicleWatermark';
 
 interface VehicleRowCardProps {
   vehicle: Vehicle;
@@ -171,6 +177,18 @@ function WhatsAppIcon() {
   );
 }
 
+function CleanThumbImage({ src, alt }: { src: string; alt: string }) {
+  const cleanSrc = useNormalizedVehicleImage(src);
+  return (
+    <img
+      src={cleanSrc}
+      alt={alt}
+      referrerPolicy="no-referrer"
+      className="w-full h-full object-cover"
+    />
+  );
+}
+
 export function VehicleRowCard({
   vehicle,
   selectedPort,
@@ -192,8 +210,8 @@ export function VehicleRowCard({
     shippingMethod,
     includeInsurance
   );
-  const isPortBalance =
-    vehicle.availability === 'Port Balance' && Boolean(vehicle.portBalancePort);
+  const arrivalInfo = getPortArrivalSummary(vehicle);
+  const isPortBalance = arrivalInfo.isPortBalance;
 
   const inlinePhotos = (
     vehicle.galleryImages && vehicle.galleryImages.length > 0
@@ -226,7 +244,8 @@ export function VehicleRowCard({
   );
   const hasMultiple = totalCount > 1;
   const safeIndex = activeIndex < photos.length ? activeIndex : 0;
-  const activeUrl = photos[safeIndex] || vehicle.imageUrl;
+  const rawActiveUrl = photos[safeIndex] || vehicle.imageUrl;
+  const activeUrl = useNormalizedVehicleImage(rawActiveUrl);
 
   const ensureSubcollectionLoaded = async (targetIdx: number) => {
     if (
@@ -291,7 +310,7 @@ export function VehicleRowCard({
       'Hello Pjs Venture Sales Team,',
       `Inquiry for: ${vehicle.year} ${vehicle.make} ${vehicle.model} (${vehicle.stockNo})`,
       isPortBalance && vehicle.portBalancePort
-        ? `Terms: Port Balance (${vehicle.portBalancePort}) · Total $${totalPriceUsd.toLocaleString()}`
+        ? `Terms: Port Balance (${arrivalInfo.scheduleHeadline}) · Total $${totalPriceUsd.toLocaleString()}`
         : `FOB: $${vehicle.fobUsd.toLocaleString()} (${vehicle.yardPort}) · Est. CIF (${selectedPort.portName}): $${totalPriceUsd.toLocaleString()}`,
       typeof window !== 'undefined'
         ? `Listing: ${window.location.origin}/car/${vehicle.id}`
@@ -309,24 +328,27 @@ export function VehicleRowCard({
   return (
     <article className="group bg-white border border-slate-200 rounded-xl overflow-hidden flex flex-col md:flex-row hover:border-slate-300 hover:shadow-sm transition-all duration-150">
       {/* Left Column: Main Image + 4-Thumbnail Strip */}
-      <div className="w-full md:w-[264px] lg:w-[280px] shrink-0 p-3 flex flex-col">
-        <div className="relative aspect-[4/3] w-full rounded-md overflow-hidden bg-slate-100 select-none">
+      <div className="w-full md:w-[286px] lg:w-[306px] shrink-0 p-2.5 flex flex-col">
+        <div className="relative aspect-[4/3] md:aspect-auto md:flex-1 md:min-h-[205px] w-full rounded-md overflow-hidden bg-slate-100 select-none">
           <button
             type="button"
             onClick={() => onInspect(vehicle)}
             aria-label={`Inspect ${vehicle.year} ${vehicle.make} ${vehicle.model}`}
-            className="w-full h-full block text-left cursor-pointer focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[#B91C1C]"
+            className="w-full h-full md:absolute md:inset-0 block text-left cursor-pointer focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[#B91C1C]"
           >
             {!imgErrorMap[safeIndex] && activeUrl ? (
-              <img
-                src={activeUrl}
-                alt={`${vehicle.year} ${vehicle.make} ${vehicle.model} ${vehicle.trim}`}
-                referrerPolicy="no-referrer"
-                onError={() =>
-                  setImgErrorMap((prev) => ({ ...prev, [safeIndex]: true }))
-                }
-                className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-300"
-              />
+              <>
+                <img
+                  src={activeUrl}
+                  alt={`${vehicle.year} ${vehicle.make} ${vehicle.model} ${vehicle.trim}`}
+                  referrerPolicy="no-referrer"
+                  onError={() =>
+                    setImgErrorMap((prev) => ({ ...prev, [safeIndex]: true }))
+                  }
+                  className="w-full h-full object-cover object-center group-hover:scale-[1.02] transition-transform duration-300"
+                />
+                <VehicleWatermark size="md" />
+              </>
             ) : (
               <div className="w-full h-full flex flex-col items-center justify-center bg-gradient-to-br from-slate-100 to-slate-200 text-slate-500 p-4 text-center">
                 <Car className="w-9 h-9 mb-2 text-slate-400" aria-hidden="true" />
@@ -376,11 +398,9 @@ export function VehicleRowCard({
                   onClick={() => onInspect(vehicle)}
                   className="relative aspect-[4/3] rounded overflow-hidden border border-slate-200 cursor-pointer group/more"
                 >
-                  <img
+                  <CleanThumbImage
                     src={thumbUrl}
                     alt={`View all photos of ${vehicle.make} ${vehicle.model}`}
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover"
                   />
                   <span className="absolute inset-0 bg-slate-950/55 group-hover/more:bg-slate-950/70 transition-colors flex items-center justify-center text-[11px] font-bold text-white">
                     More
@@ -401,11 +421,9 @@ export function VehicleRowCard({
                     : 'border border-slate-200 hover:border-slate-400'
                 }`}
               >
-                <img
+                <CleanThumbImage
                   src={thumbUrl}
                   alt={`${vehicle.make} ${vehicle.model} thumbnail ${idx + 1}`}
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover"
                 />
               </button>
             );
@@ -417,11 +435,9 @@ export function VehicleRowCard({
               onClick={() => onInspect(vehicle)}
               className="relative aspect-[4/3] rounded overflow-hidden border border-slate-200 cursor-pointer group/more"
             >
-              <img
+              <CleanThumbImage
                 src={vehicle.imageUrl}
                 alt={`View full details of ${vehicle.make} ${vehicle.model}`}
-                referrerPolicy="no-referrer"
-                className="w-full h-full object-cover"
               />
               <span className="absolute inset-0 bg-slate-950/55 group-hover/more:bg-slate-950/70 transition-colors flex items-center justify-center text-[11px] font-bold text-white">
                 More
@@ -432,7 +448,7 @@ export function VehicleRowCard({
       </div>
 
       {/* Center Column: Stock Tags, Uppercase Title, 10-Icon Spec Box & Bottom 2-Column Metadata */}
-      <div className="flex-1 min-w-0 px-3.5 pb-3.5 md:py-3.5 md:px-2 lg:px-4 flex flex-col justify-between">
+      <div className="flex-1 min-w-0 px-3.5 pb-3 md:py-3 md:px-2 lg:px-3.5 flex flex-col justify-between">
         <div>
           {/* Top Stock & Arrival Tags */}
           <div className="flex flex-wrap items-center gap-2 mb-1.5">
@@ -473,6 +489,27 @@ export function VehicleRowCard({
               {vehicle.year} {vehicle.make} {vehicle.model} {vehicle.trim}
             </button>
           </h3>
+
+          {isPortBalance && (
+            <div className="mt-2 space-y-2">
+              <div className="px-3 py-1.5 rounded-lg bg-blue-50/70 border border-blue-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-1.5 font-semibold text-slate-900">
+                  <Anchor className="w-3.5 h-3.5 text-blue-900 shrink-0" aria-hidden="true" />
+                  <span>{arrivalInfo.scheduleHeadline}</span>
+                </div>
+                <span className="inline-flex items-center gap-1 text-[11px] font-mono font-semibold text-[#B91C1C] tabular-nums">
+                  <Calendar className="w-3 h-3 shrink-0" aria-hidden="true" />
+                  <span>
+                    {arrivalInfo.formattedDate
+                      ? `ETA ${arrivalInfo.formattedDate}`
+                      : arrivalInfo.trackingStage}{' '}
+                    · {arrivalInfo.vesselName}
+                  </span>
+                </span>
+              </div>
+              <PortPickupTracker vehicle={vehicle} variant="compact" />
+            </div>
+          )}
 
           {/* Rounded 2-Row × 5-Column Technical Spec Box with Outline Icons */}
           <div className="mt-2.5 border border-slate-200 rounded-xl bg-white px-3 py-2.5">
@@ -643,18 +680,25 @@ export function VehicleRowCard({
             </div>
             <div className="flex items-start gap-2">
               <dt className="w-28 shrink-0 text-slate-500">
-                Inventory location:
+                {isPortBalance ? 'Arrival Port & Date:' : 'Inventory location:'}
               </dt>
-              <dd className="font-bold text-slate-900 uppercase leading-tight">
-                <span className="block">
-                  {isPortBalance
-                    ? vehicle.portBalancePort
-                    : `${vehicle.yardPort}, JAPAN`}
-                </span>
-                {!isPortBalance && (
-                  <span className="inline-block mt-0.5">
-                    <JapanFlagIcon />
-                  </span>
+              <dd className="font-bold text-slate-900 leading-tight">
+                {isPortBalance ? (
+                  <>
+                    <span className="block uppercase">{vehicle.portBalancePort}</span>
+                    <span className="block text-[11px] font-semibold text-[#B91C1C] mt-0.5">
+                      {arrivalInfo.formattedDate
+                        ? `${arrivalInfo.isInTransit ? 'Arriving' : 'Arrived'} ${arrivalInfo.formattedDate}`
+                        : arrivalInfo.stageLabel}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <span className="block uppercase">{`${vehicle.yardPort}, JAPAN`}</span>
+                    <span className="inline-block mt-0.5">
+                      <JapanFlagIcon />
+                    </span>
+                  </>
                 )}
               </dd>
             </div>
@@ -663,16 +707,16 @@ export function VehicleRowCard({
       </div>
 
       {/* Right Column: Add to Favorites, Vehicle Price, Total Price, Via Email & Via WhatsApp */}
-      <div className="md:w-[238px] lg:w-[258px] shrink-0 p-3.5 bg-white border-t md:border-t-0 md:border-l border-slate-200 flex flex-col justify-between gap-2.5">
+      <div className="md:w-[232px] lg:w-[250px] shrink-0 p-3 bg-white border-t md:border-t-0 md:border-l border-slate-200 flex flex-col justify-between gap-2">
         <div>
           {/* Top-Right Add to Favorites Button */}
           {onToggleFavorite && (
-            <div className="flex justify-end mb-2">
+            <div className="flex justify-end mb-1.5">
               <button
                 type="button"
                 onClick={() => onToggleFavorite(vehicle)}
                 aria-pressed={isFavorite}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                   isFavorite
                     ? 'bg-[#FFF1F2] border-[#E11D48] text-[#E11D48]'
                     : 'bg-white border-slate-200 text-slate-800 hover:border-[#E11D48] hover:text-[#E11D48]'
@@ -687,66 +731,102 @@ export function VehicleRowCard({
             </div>
           )}
 
-          {/* VEHICLE PRICE (FOB) */}
-          <div>
-            <span className="block text-[11px] font-semibold text-slate-500 uppercase tracking-wide">
-              Vehicle Price
-            </span>
-            <p className="text-[24px] font-extrabold text-[#E11D48] leading-tight tabular-nums tracking-tight">
-              USD ${vehicle.fobUsd.toLocaleString()}
-            </p>
-          </div>
+          {isPortBalance && vehicle.portBalanceUsd ? (
+            <>
+              <div>
+                <span className="block text-[10.5px] font-semibold text-[#B91C1C] uppercase tracking-wide">
+                  Port Balance-Release
+                </span>
+                <p className="text-[22px] font-extrabold text-[#E11D48] leading-tight tabular-nums tracking-tight">
+                  USD ${vehicle.portBalanceUsd.toLocaleString()}
+                </p>
+                <span className="block text-[10.5px] font-semibold text-slate-500">
+                  Balance Due to Clear ({vehicle.portBalancePort})
+                </span>
+              </div>
 
-          {/* Total Price (CIF / Port Balance) */}
-          <div className="mt-2 pb-2 border-b border-slate-200">
-            <span className="block text-xs font-semibold text-slate-500 truncate">
-              {isPortBalance
-                ? `Total Price (${vehicle.portBalancePort})`
-                : `Total Price (CIF ${selectedPort.portName})`}
-            </span>
-            <p className="text-[17px] font-extrabold text-slate-950 leading-snug tabular-nums">
-              USD ${totalPriceUsd.toLocaleString()}
-            </p>
-            {isPortBalance && vehicle.depositUsd && vehicle.portBalanceUsd ? (
-              <p className="text-[11px] font-mono text-slate-500 tabular-nums">
-                Dep ${vehicle.depositUsd.toLocaleString()} / Bal $
-                {vehicle.portBalanceUsd.toLocaleString()}
-              </p>
-            ) : (
-              <p className="text-[11px] text-slate-400">
-                {shippingMethod} · {selectedPort.transitDays}
-              </p>
-            )}
-          </div>
+              <div className="mt-2 pt-2 pb-1.5 border-t border-b border-slate-200 space-y-1 text-[11.5px]">
+                <div className="flex items-center justify-between text-slate-500">
+                  <span>Original CIF Value</span>
+                  <span className="font-mono line-through tabular-nums">
+                    ${((vehicle.depositUsd || 0) + vehicle.portBalanceUsd).toLocaleString()}
+                  </span>
+                </div>
+                {typeof vehicle.depositUsd === 'number' && vehicle.depositUsd > 0 && (
+                  <div className="flex items-center justify-between text-emerald-800 font-medium">
+                    <span>Prior Deposit Paid</span>
+                    <span className="font-mono tabular-nums">
+                      -${vehicle.depositUsd.toLocaleString()}
+                    </span>
+                  </div>
+                )}
+                {arrivalInfo.formattedDate && (
+                  <div className="flex items-center justify-between text-blue-900 font-semibold pt-0.5">
+                    <span>Arrival Date</span>
+                    <span className="font-mono tabular-nums">
+                      {arrivalInfo.formattedDate}
+                    </span>
+                  </div>
+                )}
+              </div>
+            </>
+          ) : (
+            <>
+              {/* VEHICLE PRICE (FOB) */}
+              <div>
+                <span className="block text-[10.5px] font-semibold text-slate-500 uppercase tracking-wide">
+                  Vehicle Price
+                </span>
+                <p className="text-[22px] font-extrabold text-[#E11D48] leading-tight tabular-nums tracking-tight">
+                  USD ${vehicle.fobUsd.toLocaleString()}
+                </p>
+              </div>
+
+              {/* Total Price (CIF / Port Balance) */}
+              <div className="mt-1.5 pb-1.5 border-b border-slate-200">
+                <span className="block text-[11.5px] font-semibold text-slate-500 truncate">
+                  {isPortBalance
+                    ? `Total Price (${vehicle.portBalancePort})`
+                    : `Total Price (CIF ${selectedPort.portName})`}
+                </span>
+                <p className="text-[16px] font-extrabold text-slate-950 leading-snug tabular-nums">
+                  USD ${totalPriceUsd.toLocaleString()}
+                </p>
+                <p className="text-[10.5px] text-slate-400">
+                  {shippingMethod} · {selectedPort.transitDays}
+                </p>
+              </div>
+            </>
+          )}
         </div>
 
-        {/* Get an Estimate: Via Email & Via WhatsApp */}
+        {/* Get an Estimate / Claim Balance: Via Email & Via WhatsApp */}
         <div className="space-y-1.5">
           <span className="block text-xs font-bold text-slate-900">
-            Get an estimate
+            {isPortBalance ? 'Claim at this port' : 'Get an estimate'}
           </span>
 
           <button
             type="button"
             onClick={() => onQuickQuote(vehicle)}
-            className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 text-sm font-bold text-white bg-[#D91B24] hover:bg-[#B91C1C] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+            className="w-full inline-flex items-center justify-center gap-2 py-2 px-4 text-sm font-bold text-white bg-[#D91B24] hover:bg-[#B91C1C] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
           >
             <Mail className="w-4 h-4 shrink-0" aria-hidden="true" />
-            <span>Via Email</span>
+            <span>{isPortBalance ? 'Claim Balance' : 'Via Email'}</span>
           </button>
 
           <a
             href={whatsappUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 text-sm font-bold text-white bg-[#25D366] hover:bg-[#1EB958] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+            className="w-full inline-flex items-center justify-center gap-2 py-2 px-4 text-sm font-bold text-white bg-[#25D366] hover:bg-[#1EB958] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
           >
             <WhatsAppIcon />
             <span>Via WhatsApp</span>
           </a>
 
           {/* Compact Secondary Actions (Quote Cart, Compare, Edit) */}
-          <div className="pt-1 flex items-center justify-between gap-1 text-[11px]">
+          <div className="pt-0.5 flex items-center justify-between gap-1 text-[11px]">
             <button
               type="button"
               onClick={() => onToggleInquiry(vehicle)}

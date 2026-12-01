@@ -1,16 +1,21 @@
 import { useMemo, useState } from 'react';
 import {
   Anchor,
+  Calendar,
   ChevronRight,
+  FileCheck2,
   GitCompareArrows,
   Heart,
   LayoutGrid,
   List,
   LocateFixed,
   MapPin,
+  Pin,
   RotateCcw,
   Search,
+  Ship,
   SlidersHorizontal,
+  Wallet,
   X,
 } from 'lucide-react';
 import { getNearestPortFromList } from '../data/portDetector';
@@ -23,6 +28,7 @@ import {
   SteeringSide,
   Vehicle,
 } from '../types/vehicle';
+import { formatPortArrivalDate } from '../utils/portSchedule';
 import {
   DiscountBracket,
   PortalSidebar,
@@ -37,6 +43,8 @@ import {
 } from './PortalSidebar';
 import { VehicleCard } from './VehicleCard';
 import { VehicleRowCard } from './VehicleRowCard';
+
+const PORT_DEALS_FIXED_PORT_KEY = 'pjs_port_deals_fixed_port_v1';
 
 type SortOption = 'fob-asc' | 'fob-desc' | 'year-desc' | 'mileage-asc';
 
@@ -156,8 +164,21 @@ export function PortDealsPage({
   onEditVehicle,
   onNavigate,
 }: PortDealsPageProps) {
-  // Nearby port filter ('all' | 'port:<id>' | 'raw:<portLabel>')
-  const [nearbyPortValue, setNearbyPortValue] = useState<string>('all');
+  // Fixed destination port filter ('all' | 'port:<id>' | 'raw:<portLabel>'), persisted across navigation
+  const [nearbyPortValue, setNearbyPortValue] = useState<string>(() => {
+    try {
+      const saved = localStorage.getItem(PORT_DEALS_FIXED_PORT_KEY);
+      if (
+        saved &&
+        (saved === 'all' || saved.startsWith('port:') || saved.startsWith('raw:'))
+      ) {
+        return saved;
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return 'all';
+  });
   const [statusFilter, setStatusFilter] = useState<'all' | 'at-port' | 'in-transit'>('all');
 
   // Full Directory Filters (matching Used Cars & Home)
@@ -191,6 +212,7 @@ export function PortDealsPage({
         label: string;
         portObj: DestinationPort | null;
         count: number;
+        arrivalDates: string[];
       }
     >();
 
@@ -200,11 +222,21 @@ export function PortDealsPage({
       const matched = resolveDestinationPortForLabel(raw);
       const value = matched ? `port:${matched.id}` : `raw:${raw}`;
       const label = matched ? `${matched.portName}, ${matched.country}` : raw;
+      const formattedDate = formatPortArrivalDate(v.portArrivalDate);
       const existing = map.get(value);
       if (existing) {
         existing.count += 1;
+        if (formattedDate && !existing.arrivalDates.includes(formattedDate)) {
+          existing.arrivalDates.push(formattedDate);
+        }
       } else {
-        map.set(value, { value, label, portObj: matched ?? null, count: 1 });
+        map.set(value, {
+          value,
+          label,
+          portObj: matched ?? null,
+          count: 1,
+          arrivalDates: formattedDate ? [formattedDate] : [],
+        });
       }
     });
 
@@ -246,8 +278,21 @@ export function PortDealsPage({
     );
   }, [activeDealPorts, activeFilterPortObj]);
 
-  const handleSelectNearbyPort = (value: string) => {
+  const persistFixedPort = (value: string) => {
     setNearbyPortValue(value);
+    try {
+      if (value === 'all') {
+        localStorage.removeItem(PORT_DEALS_FIXED_PORT_KEY);
+      } else {
+        localStorage.setItem(PORT_DEALS_FIXED_PORT_KEY, value);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  const handleSelectNearbyPort = (value: string) => {
+    persistFixedPort(value);
     if (value.startsWith('port:')) {
       const id = value.slice('port:'.length);
       const found = DESTINATION_PORTS.find((p) => p.id === id);
@@ -257,11 +302,11 @@ export function PortDealsPage({
 
   const handleDetectMyPort = async () => {
     const detected = await onDetectNearbyPort();
-    setNearbyPortValue(`port:${detected.id}`);
+    persistFixedPort(`port:${detected.id}`);
   };
 
   const handleResetAllFilters = () => {
-    setNearbyPortValue('all');
+    persistFixedPort('all');
     setStatusFilter('all');
     setSelectedMake('All');
     setSelectedBodyType('All');
@@ -323,8 +368,9 @@ export function PortDealsPage({
       if (!matchesStockCountry(v, selectedStockCountry)) return false;
 
       if (q) {
+        const formattedArrival = formatPortArrivalDate(v.portArrivalDate) || '';
         const hay =
-          `${v.make} ${v.model} ${v.trim} ${v.stockNo} ${v.chassisCode} ${v.yardPort} ${v.bodyType} ${v.portBalancePort || ''}`.toLowerCase();
+          `${v.make} ${v.model} ${v.trim} ${v.stockNo} ${v.chassisCode} ${v.yardPort} ${v.bodyType} ${v.portBalancePort || ''} ${v.portArrivalDate || ''} ${formattedArrival}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -437,30 +483,37 @@ export function PortDealsPage({
         </div>
       </div>
 
-      {/* Nearby Port Selector Panel */}
+      {/* Fixed Destination Port Selector Panel */}
       <section
-        aria-label="Select Nearby Destination Port"
+        aria-label="Fixed Destination Port Selector"
         className="bg-[#0F172A] text-white border border-slate-800 rounded-xl p-4 sm:p-5 space-y-4"
       >
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="space-y-1">
-            <p className="font-display text-base font-bold text-white flex items-center gap-2">
-              <MapPin className="w-4 h-4 text-emerald-400 shrink-0" aria-hidden="true" />
-              <span>Select Your Nearby Port</span>
-            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="font-display text-base font-bold text-white flex items-center gap-2">
+                <Pin className="w-4 h-4 text-emerald-400 shrink-0" aria-hidden="true" />
+                <span>Fixed Arrival Port — Port Deals</span>
+              </p>
+              {nearbyPortValue !== 'all' && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[11px] font-semibold">
+                  Fixed to {selectedPortHeading}
+                </span>
+              )}
+            </div>
             <p className="text-xs text-slate-300">
               {nearbyPortValue === 'all'
-                ? `Showing all ${portBalanceVehicles.length} Port Deals across active arrival ports. Choose your nearest port to filter local arrivals.`
-                : `Filtered for ${selectedPortHeading} — ${vehiclesAtSelectedPort.length} ${
-                    vehiclesAtSelectedPort.length === 1 ? 'unit' : 'units'
-                  } arrived or in transit.`}
+                ? `Showing all ${portBalanceVehicles.length} Port Deals with arrival port & schedule dates. Select a port below to keep it fixed while browsing.`
+                : `Locked on ${selectedPortHeading} — ${vehiclesAtSelectedPort.length} ${
+                    vehiclesAtSelectedPort.length === 1 ? 'vehicle' : 'vehicles'
+                  } arrived or arriving on vessel.`}
             </p>
           </div>
 
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
             <div className="sm:min-w-[280px]">
               <label htmlFor="pd-nearby-port" className="sr-only">
-                Choose your nearby destination port
+                Choose and fix your destination port
               </label>
               <select
                 id="pd-nearby-port"
@@ -472,7 +525,7 @@ export function PortDealsPage({
                   All Port Deals Ports ({portBalanceVehicles.length} units)
                 </option>
                 {activeDealPorts.length > 0 && (
-                  <optgroup label="Ports with Live Arriving / Landed Cars">
+                  <optgroup label="Ports with Scheduled Arrivals & Landed Stock">
                     {activeDealPorts.map((item) => (
                       <option key={item.value} value={item.value}>
                         {item.label} ({item.count} {item.count === 1 ? 'car' : 'cars'})
@@ -506,13 +559,13 @@ export function PortDealsPage({
               <span>
                 {isDetectingPort
                   ? 'Detecting Port...'
-                  : 'Detect My Nearby Port'}
+                  : 'Detect & Fix My Port'}
               </span>
             </button>
           </div>
         </div>
 
-        {/* Quick Arrival Port Buttons */}
+        {/* Quick Arrival Port Tabs with Scheduled Date Hints */}
         <div className="pt-3 border-t border-slate-800 flex flex-wrap items-center gap-2">
           <button
             type="button"
@@ -547,6 +600,8 @@ export function PortDealsPage({
           {activeDealPorts.map((item) => {
             const active = nearbyPortValue === item.value;
             const isDetected = item.portObj?.id === selectedPort.id;
+            const datePreview =
+              item.arrivalDates.length > 0 ? item.arrivalDates[0] : null;
             return (
               <button
                 key={item.value}
@@ -558,15 +613,62 @@ export function PortDealsPage({
                     : 'bg-slate-800/80 text-slate-200 border-slate-700 hover:bg-slate-700'
                 }`}
               >
-                {isDetected && (
+                {active ? (
+                  <Pin className="w-3 h-3 text-white shrink-0" aria-hidden="true" />
+                ) : isDetected ? (
                   <MapPin className="w-3 h-3 text-emerald-300 shrink-0" aria-hidden="true" />
-                )}
+                ) : null}
                 <span>
                   {item.portObj ? item.portObj.portName : item.label} ({item.count})
                 </span>
+                {datePreview && (
+                  <span
+                    className={`text-[10px] font-normal px-1.5 py-0.5 rounded ${
+                      active ? 'bg-black/25 text-red-50' : 'bg-slate-900/70 text-slate-300'
+                    }`}
+                  >
+                    {datePreview}
+                  </span>
+                )}
               </button>
             );
           })}
+        </div>
+      </section>
+
+      {/* 3-Step Port Balance-Release Explainer Strip */}
+      <section
+        aria-label="How Port Balance-Release Deals Work"
+        className="grid grid-cols-1 md:grid-cols-3 gap-4"
+      >
+        <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5">
+          <Ship className="w-5 h-5 text-[#B91C1C] mb-2.5" aria-hidden="true" />
+          <h2 className="font-display text-sm font-bold text-slate-950">
+            1. Already Aboard Vessel or Docked
+          </h2>
+          <p className="mt-1.5 text-xs text-slate-600 leading-relaxed">
+            No 5-week sea wait. These units have passed pre-export inspection and are docked or arriving at fixed destination ports.
+          </p>
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5">
+          <Wallet className="w-5 h-5 text-[#B91C1C] mb-2.5" aria-hidden="true" />
+          <h2 className="font-display text-sm font-bold text-slate-950">
+            2. Pay Only the Remaining Balance
+          </h2>
+          <p className="mt-1.5 text-xs text-slate-600 leading-relaxed">
+            The prior buyer&apos;s forfeited deposit is deducted upfront from the shipped CIF value so you clear at a discounted balance.
+          </p>
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5">
+          <FileCheck2 className="w-5 h-5 text-[#B91C1C] mb-2.5" aria-hidden="true" />
+          <h2 className="font-display text-sm font-bold text-slate-950">
+            3. Direct B/L Consignee Transfer
+          </h2>
+          <p className="mt-1.5 text-xs text-slate-600 leading-relaxed">
+            Upon balance settlement, we endorse the original Bill of Lading and Export Certificate directly into your name for customs release.
+          </p>
         </div>
       </section>
 
@@ -830,17 +932,28 @@ export function PortDealsPage({
         </div>
 
         <div className="flex-1 min-w-0 w-full space-y-4">
-          {/* Inventory Results Bar */}
-          <div className="bg-white border border-slate-200 rounded-xl px-4 sm:px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          {/* Sticky Fixed-Port Inventory Results Bar */}
+          <div className="sticky top-[68px] z-20 bg-white/95 backdrop-blur-sm border border-slate-200 rounded-xl px-4 sm:px-5 py-3.5 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
-              <p className="font-display text-sm font-bold text-slate-950 tabular-nums">
-                {filteredVehicles.length} Port {filteredVehicles.length === 1 ? 'Deal' : 'Deals'} Found{' '}
-                <span className="font-normal text-slate-500">
-                  (of {portBalanceVehicles.length} total port units)
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="font-display text-sm font-bold text-slate-950 tabular-nums">
+                  {filteredVehicles.length} Port {filteredVehicles.length === 1 ? 'Deal' : 'Deals'} Found{' '}
+                  <span className="font-normal text-slate-500">
+                    (of {portBalanceVehicles.length} total port units)
+                  </span>
+                </p>
+                {nearbyPortValue !== 'all' && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-red-50 border border-[#B91C1C]/25 text-[#B91C1C] text-[11px] font-semibold">
+                    <Pin className="w-3 h-3 shrink-0" aria-hidden="true" />
+                    <span>Fixed: {selectedPortHeading}</span>
+                  </span>
+                )}
+              </div>
+              <p className="text-[11px] font-mono text-slate-500 mt-0.5 tabular-nums flex items-center gap-1.5">
+                <Calendar className="w-3 h-3 text-slate-400 shrink-0" aria-hidden="true" />
+                <span>
+                  Fixed Port: {selectedPortHeading} · CIF Calculator: {selectedPort.portName}
                 </span>
-              </p>
-              <p className="text-[11px] font-mono text-slate-500 mt-0.5 tabular-nums">
-                Port Filter: {selectedPortHeading} · CIF Destination: {selectedPort.portName}
               </p>
             </div>
 

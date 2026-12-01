@@ -58,6 +58,7 @@ import {
   BodyType,
   MAX_VEHICLE_GALLERY_PHOTOS,
   PortalQuery,
+  PortTrackingStage,
   QueryStatus,
   QueryType,
   StaffRole,
@@ -66,6 +67,7 @@ import {
   StockLocationType,
   Vehicle,
 } from '../types/vehicle';
+import { formatPortArrivalDate, PORT_TRACKING_STEPS } from '../utils/portSchedule';
 
 interface AdminPortalPageProps {
   initialTab?:
@@ -107,6 +109,29 @@ interface AdminPortalPageProps {
 
 const DEFAULT_FALLBACK_VEHICLE_IMAGE =
   '/src/assets/images/car_land_cruiser_prado_1795543166418.jpg';
+
+const EXTERIOR_COLOR_OPTIONS = [
+  'Pearl White',
+  'White',
+  'Metallic Silver',
+  'Silver',
+  'Gray / Gunmetal',
+  'Black',
+  'Pearl Black',
+  'Blue',
+  'Dark Blue',
+  'Red',
+  'Wine Red / Maroon',
+  'Green',
+  'Dark Green',
+  'Gold / Champagne',
+  'Beige',
+  'Brown / Bronze',
+  'Yellow',
+  'Orange',
+  'Purple',
+  'Two-Tone',
+] as const;
 
 export function AdminPortalPage({
   initialTab = 'queries',
@@ -241,10 +266,8 @@ export function AdminPortalPage({
   const [editingVehicleId, setEditingVehicleId] = useState<string | null>(null);
   const [make, setMake] = useState('Toyota');
   const [model, setModel] = useState('');
-  const [trim, setTrim] = useState('');
   const [stockNo, setStockNo] = useState(`PJV-${84500 + vehicles.length}`);
   const [year, setYear] = useState(2022);
-  const [month, setMonth] = useState(5);
   const [bodyType, setBodyType] = useState<Exclude<BodyType, 'All'>>('SUV');
   const [chassisCode, setChassisCode] = useState('');
   const [engineCc, setEngineCc] = useState(1998);
@@ -253,19 +276,20 @@ export function AdminPortalPage({
   const [drive, setDrive] = useState<Vehicle['drive']>('4WD');
   const [steering, setSteering] = useState<SteeringSide>('RHD');
   const [mileageKm, setMileageKm] = useState(28000);
-  const [color, setColor] = useState('Pearl White (070)');
+  const [color, setColor] = useState('Pearl White');
   const [seats, setSeats] = useState(5);
   const [doors, setDoors] = useState(5);
   const [auctionGrade, setAuctionGrade] = useState('4.5');
   const [exteriorGrade, setExteriorGrade] = useState('A');
   const [interiorGrade, setInteriorGrade] = useState('A');
   const [yardPort, setYardPort] = useState<Vehicle['yardPort']>('Yokohama');
-  const [inspectionAgency, setInspectionAgency] = useState<Vehicle['inspectionAgency']>('JEVIC');
   const [fobUsd, setFobUsd] = useState(21500);
-  const [m3Volume, setM3Volume] = useState(14.5);
   const [stockLocation, setStockLocation] = useState<StockLocationType>('Japan Yard');
   const [yardAvailability, setYardAvailability] = useState<'Ready to Ship' | 'New Arrival'>('New Arrival');
   const [portBalancePort, setPortBalancePort] = useState('Mombasa');
+  const [portArrivalDate, setPortArrivalDate] = useState('');
+  const [vesselName, setVesselName] = useState('');
+  const [trackingStage, setTrackingStage] = useState<PortTrackingStage>('In Transit');
   const [depositUsd, setDepositUsd] = useState(5000);
   const [portBalanceUsd, setPortBalanceUsd] = useState(18500);
   const [galleryImages, setGalleryImages] = useState<string[]>([]);
@@ -647,7 +671,7 @@ export function AdminPortalPage({
     if (invLocationFilter === 'japan-yard' && isPb) return false;
     if (!invSearch.trim()) return true;
     const s = invSearch.toLowerCase();
-    return `${v.stockNo} ${v.make} ${v.model} ${v.chassisCode} ${v.yardPort} ${v.portBalancePort || ''}`
+    return `${v.stockNo} ${v.make} ${v.model} ${v.chassisCode} ${v.yardPort} ${v.portBalancePort || ''} ${v.portArrivalDate || ''} ${v.vesselName || ''} ${v.trackingStage || ''}`
       .toLowerCase()
       .includes(s);
   });
@@ -734,8 +758,11 @@ export function AdminPortalPage({
     setEditingVehicleId(null);
     setMake('Toyota');
     setModel('');
-    setTrim('');
     setChassisCode('');
+    setColor('Pearl White');
+    setPortArrivalDate('');
+    setVesselName('');
+    setTrackingStage('In Transit');
     setGalleryImages([]);
     setVehicleSaveError(null);
     setStockNo(`PJV-${84500 + vehicles.length + 1}`);
@@ -745,10 +772,8 @@ export function AdminPortalPage({
     setEditingVehicleId(v.id);
     setMake(v.make);
     setModel(v.model);
-    setTrim(v.trim);
     setStockNo(v.stockNo);
     setYear(v.year);
-    setMonth(v.month);
     setBodyType(v.bodyType);
     setChassisCode(v.chassisCode);
     setEngineCc(v.engineCc);
@@ -757,19 +782,23 @@ export function AdminPortalPage({
     setDrive(v.drive);
     setSteering(v.steering);
     setMileageKm(v.mileageKm);
-    setColor(v.color);
+    setColor(v.color || 'Pearl White');
     setSeats(v.seats);
     setDoors(v.doors);
     setAuctionGrade(v.auctionGrade);
     setExteriorGrade(v.exteriorGrade);
     setInteriorGrade(v.interiorGrade);
     setYardPort(v.yardPort);
-    setInspectionAgency(v.inspectionAgency);
     setFobUsd(v.fobUsd);
-    setM3Volume(v.m3Volume);
     setStockLocation(v.stockLocation || (v.availability === 'Port Balance' ? 'Port Balance (At Port)' : 'Japan Yard'));
     setYardAvailability(v.availability === 'Ready to Ship' ? 'Ready to Ship' : 'New Arrival');
     setPortBalancePort(v.portBalancePort || 'Mombasa');
+    setPortArrivalDate(v.portArrivalDate || '');
+    setVesselName(v.vesselName || '');
+    setTrackingStage(
+      v.trackingStage ||
+        (v.stockLocation === 'Port Balance (At Port)' ? 'At Port' : 'In Transit')
+    );
     setDepositUsd(v.depositUsd || 5000);
     setPortBalanceUsd(v.portBalanceUsd || 18500);
     setFeaturesText(v.features.join(', '));
@@ -950,14 +979,17 @@ export function AdminPortalPage({
         : [DEFAULT_FALLBACK_VEHICLE_IMAGE];
 
     const isUpdating = Boolean(editingVehicleId);
+    const existingEditingVehicle = editingVehicleId
+      ? vehicles.find((v) => v.id === editingVehicleId)
+      : undefined;
     const vehiclePayload: Vehicle = {
       id: editingVehicleId || `pjv-${make.toLowerCase().replace(/[^a-z0-9]/g, '')}-${Date.now()}`,
       stockNo: stockNo.trim() || `PJV-${84500 + vehicles.length + 1}`,
       make: make.trim(),
       model: model.trim(),
-      trim: trim.trim() || 'Standard Export Package',
+      trim: existingEditingVehicle?.trim ?? '',
       year: Number(year),
-      month: Number(month),
+      month: existingEditingVehicle?.month ?? 1,
       bodyType,
       chassisCode: chassisCode.trim().toUpperCase(),
       engineCc: Number(engineCc),
@@ -966,7 +998,7 @@ export function AdminPortalPage({
       drive,
       steering,
       mileageKm: Number(mileageKm),
-      color: color.trim() || 'Metallic Silver',
+      color: color.trim() || 'Pearl White',
       seats: Number(seats),
       doors: Number(doors),
       auctionGrade,
@@ -977,16 +1009,21 @@ export function AdminPortalPage({
       ...(stockLocation !== 'Japan Yard'
         ? {
             portBalancePort: portBalancePort.trim() || 'Mombasa',
+            ...(portArrivalDate.trim()
+              ? { portArrivalDate: portArrivalDate.trim() }
+              : {}),
+            ...(vesselName.trim() ? { vesselName: vesselName.trim() } : {}),
+            trackingStage,
             depositUsd: Number(depositUsd),
             portBalanceUsd: Number(portBalanceUsd),
           }
         : {}),
       fobUsd: Number(fobUsd),
-      m3Volume: Number(m3Volume),
+      m3Volume: existingEditingVehicle?.m3Volume ?? 14,
       imageUrl: finalGallery[0],
       galleryImages: finalGallery,
       photoCount: finalGallery.length,
-      inspectionAgency,
+      inspectionAgency: existingEditingVehicle?.inspectionAgency ?? 'JEVIC',
       features: featuresText
         .split(',')
         .map((f) => f.trim())
@@ -1008,8 +1045,11 @@ export function AdminPortalPage({
       setSaveToast(vehiclePayload);
       setEditingVehicleId(null);
       setModel('');
-      setTrim('');
       setChassisCode('');
+      setColor('Pearl White');
+      setPortArrivalDate('');
+      setVesselName('');
+      setTrackingStage('In Transit');
       setGalleryImages([]);
       setStockNo(`PJV-${84500 + vehicles.length + 2}`);
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1901,7 +1941,8 @@ export function AdminPortalPage({
                           : 'Live Japan Yard Stock'}
                       </p>
                       <p className="text-sm font-bold text-slate-950">
-                        {addedBanner.year} {addedBanner.make} {addedBanner.model} ({addedBanner.trim})
+                        {addedBanner.year} {addedBanner.make} {addedBanner.model}
+                        {addedBanner.trim ? ` (${addedBanner.trim})` : ''}
                       </p>
                     </div>
                   </div>
@@ -1959,20 +2000,6 @@ export function AdminPortalPage({
                     value={model}
                     onChange={(e) => setModel(e.target.value)}
                     placeholder="e.g. RAV4 Adventure"
-                    className="w-full px-3 py-2 text-sm bg-[#F8F9FA] border border-slate-300 rounded-lg"
-                  />
-                </div>
-
-                <div>
-                  <label htmlFor="add-trim" className="block text-xs font-semibold text-slate-700 mb-1">
-                    Trim / Package
-                  </label>
-                  <input
-                    id="add-trim"
-                    type="text"
-                    value={trim}
-                    onChange={(e) => setTrim(e.target.value)}
-                    placeholder="e.g. Hybrid G Z-Package"
                     className="w-full px-3 py-2 text-sm bg-[#F8F9FA] border border-slate-300 rounded-lg"
                   />
                 </div>
@@ -2050,21 +2077,6 @@ export function AdminPortalPage({
                     max={2027}
                     value={year}
                     onChange={(e) => setYear(Number(e.target.value))}
-                    className="w-full px-3 py-2 text-sm font-mono bg-[#F8F9FA] border border-slate-300 rounded-lg"
-                  />
-                </div>
-
-                <div>
-                  <label htmlFor="add-month" className="block text-xs font-semibold text-slate-700 mb-1">
-                    Reg. Month
-                  </label>
-                  <input
-                    id="add-month"
-                    type="number"
-                    min={1}
-                    max={12}
-                    value={month}
-                    onChange={(e) => setMonth(Number(e.target.value))}
                     className="w-full px-3 py-2 text-sm font-mono bg-[#F8F9FA] border border-slate-300 rounded-lg"
                   />
                 </div>
@@ -2217,48 +2229,24 @@ export function AdminPortalPage({
                 </div>
 
                 <div>
-                  <label htmlFor="add-m3" className="block text-xs font-semibold text-slate-700 mb-1">
-                    Volume (m³)
-                  </label>
-                  <input
-                    id="add-m3"
-                    type="number"
-                    step="0.1"
-                    min={6}
-                    value={m3Volume}
-                    onChange={(e) => setM3Volume(Number(e.target.value))}
-                    className="w-full px-3 py-2 text-sm font-mono bg-[#F8F9FA] border border-slate-300 rounded-lg"
-                  />
-                </div>
-
-                <div>
                   <label htmlFor="add-color" className="block text-xs font-semibold text-slate-700 mb-1">
                     Exterior Color
                   </label>
-                  <input
+                  <select
                     id="add-color"
-                    type="text"
                     value={color}
                     onChange={(e) => setColor(e.target.value)}
                     className="w-full px-3 py-2 text-sm bg-[#F8F9FA] border border-slate-300 rounded-lg"
-                  />
-                </div>
-
-                <div>
-                  <label htmlFor="add-agency" className="block text-xs font-semibold text-slate-700 mb-1">
-                    Inspection Agency
-                  </label>
-                  <select
-                    id="add-agency"
-                    value={inspectionAgency}
-                    onChange={(e) =>
-                      setInspectionAgency(e.target.value as Vehicle['inspectionAgency'])
-                    }
-                    className="w-full px-3 py-2 text-sm bg-[#F8F9FA] border border-slate-300 rounded-lg"
                   >
-                    <option value="JEVIC">JEVIC</option>
-                    <option value="JAAI">JAAI</option>
-                    <option value="QISJ">QISJ</option>
+                    {color &&
+                      !(EXTERIOR_COLOR_OPTIONS as readonly string[]).includes(color) && (
+                        <option value={color}>{color}</option>
+                      )}
+                    {EXTERIOR_COLOR_OPTIONS.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
                   </select>
                 </div>
 
@@ -2326,7 +2314,13 @@ export function AdminPortalPage({
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+                  <div
+                    className={`grid grid-cols-1 gap-3 ${
+                      stockLocation === 'Japan Yard'
+                        ? 'md:grid-cols-4'
+                        : 'sm:grid-cols-2 lg:grid-cols-4'
+                    }`}
+                  >
                     <div className={stockLocation === 'Japan Yard' ? 'md:col-span-2' : ''}>
                       <label htmlFor="add-stock-loc" className="block text-xs font-semibold text-slate-700 mb-1">
                         Stock Type
@@ -2334,9 +2328,15 @@ export function AdminPortalPage({
                       <select
                         id="add-stock-loc"
                         value={stockLocation}
-                        onChange={(e) =>
-                          setStockLocation(e.target.value as StockLocationType)
-                        }
+                        onChange={(e) => {
+                          const nextLoc = e.target.value as StockLocationType;
+                          setStockLocation(nextLoc);
+                          if (nextLoc === 'Port Balance (At Port)') {
+                            setTrackingStage('At Port');
+                          } else if (nextLoc === 'Port Balance (In Transit)') {
+                            setTrackingStage('In Transit');
+                          }
+                        }}
                         className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg"
                       >
                         <option value="Japan Yard">Japan Yard Stock (Regular Export)</option>
@@ -2368,7 +2368,7 @@ export function AdminPortalPage({
                       <>
                         <div>
                           <label htmlFor="add-pb-port" className="block text-xs font-semibold text-slate-700 mb-1">
-                            Arrival / Clearance Port
+                            Dispatched To Port (Fixed)
                           </label>
                           <input
                             id="add-pb-port"
@@ -2376,7 +2376,7 @@ export function AdminPortalPage({
                             list="admin-port-suggestions"
                             value={portBalancePort}
                             onChange={(e) => setPortBalancePort(e.target.value)}
-                            placeholder="e.g. Port Qasim (Karachi) / Mombasa"
+                            placeholder="e.g. Kingston / Mombasa"
                             className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg"
                           />
                           <datalist id="admin-port-suggestions">
@@ -2389,8 +2389,52 @@ export function AdminPortalPage({
                           </datalist>
                         </div>
                         <div>
+                          <label htmlFor="add-pb-arrival-date" className="block text-xs font-semibold text-slate-700 mb-1">
+                            Expected Arrival Date (ETA)
+                          </label>
+                          <input
+                            id="add-pb-arrival-date"
+                            type="date"
+                            value={portArrivalDate}
+                            onChange={(e) => setPortArrivalDate(e.target.value)}
+                            className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg"
+                          />
+                        </div>
+                        <div>
+                          <label htmlFor="add-pb-tracking-stage" className="block text-xs font-semibold text-slate-700 mb-1">
+                            Live Port Tracker Stage
+                          </label>
+                          <select
+                            id="add-pb-tracking-stage"
+                            value={trackingStage}
+                            onChange={(e) =>
+                              setTrackingStage(e.target.value as PortTrackingStage)
+                            }
+                            className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg"
+                          >
+                            {PORT_TRACKING_STEPS.map((stage) => (
+                              <option key={stage} value={stage}>
+                                {stage}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label htmlFor="add-pb-vessel" className="block text-xs font-semibold text-slate-700 mb-1">
+                            Vessel / Sailing (Optional)
+                          </label>
+                          <input
+                            id="add-pb-vessel"
+                            type="text"
+                            value={vesselName}
+                            onChange={(e) => setVesselName(e.target.value)}
+                            placeholder="e.g. MV Glovis Supreme"
+                            className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg"
+                          />
+                        </div>
+                        <div>
                           <label htmlFor="add-pb-deposit" className="block text-xs font-semibold text-slate-700 mb-1">
-                            Booking Deposit (USD)
+                            Prior Deposit Paid (USD)
                           </label>
                           <input
                             id="add-pb-deposit"
@@ -2403,7 +2447,7 @@ export function AdminPortalPage({
                         </div>
                         <div>
                           <label htmlFor="add-pb-balance" className="block text-xs font-semibold text-slate-700 mb-1">
-                            Balance at Port (USD)
+                            Remaining Balance Due (USD)
                           </label>
                           <input
                             id="add-pb-balance"
@@ -2810,7 +2854,23 @@ export function AdminPortalPage({
                             </span>
                           </td>
                           <td className="py-3 px-4 whitespace-nowrap text-slate-700">
-                            {v.yardPort} · Grade {v.auctionGrade}
+                            <span className="block">
+                              {v.yardPort} · Grade {v.auctionGrade}
+                            </span>
+                            {v.availability === 'Port Balance' && v.portBalancePort && (
+                              <span className="block text-[11px] font-semibold text-[#B91C1C]">
+                                {v.trackingStage ? `${v.trackingStage} · ` : ''}
+                                {v.portBalancePort}
+                                {formatPortArrivalDate(v.portArrivalDate)
+                                  ? ` · ETA ${formatPortArrivalDate(v.portArrivalDate)}`
+                                  : ''}
+                              </span>
+                            )}
+                            {v.availability === 'Port Balance' && v.vesselName && (
+                              <span className="block text-[10px] text-slate-500">
+                                {v.vesselName}
+                              </span>
+                            )}
                           </td>
                           <td className="py-3 px-4 text-right font-mono font-bold text-slate-950 tabular-nums whitespace-nowrap">
                             ${v.fobUsd.toLocaleString()}

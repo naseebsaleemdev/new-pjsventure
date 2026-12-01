@@ -1,4 +1,5 @@
 import { Vehicle } from '../types/vehicle';
+import { computeTight4By3Crop } from '../utils/vehicleImageTools';
 
 export interface InventoryRecord {
   initialized: boolean;
@@ -69,9 +70,9 @@ export async function compressImageFile(
       return readFileAsDataUrl(file);
     }
 
-    const scale = Math.min(1, maxDimension / Math.max(width, height));
-    const targetW = Math.max(1, Math.round(width * scale));
-    const targetH = Math.max(1, Math.round(height * scale));
+    const { sx, sy, sw, sh } = computeTight4By3Crop(img);
+    const targetW = Math.min(maxDimension, Math.max(1, sw));
+    const targetH = Math.max(1, Math.round((targetW * 3) / 4));
 
     const canvas = document.createElement('canvas');
     canvas.width = targetW;
@@ -83,7 +84,7 @@ export async function compressImageFile(
 
     ctx.fillStyle = '#FFFFFF';
     ctx.fillRect(0, 0, targetW, targetH);
-    ctx.drawImage(img, 0, 0, targetW, targetH);
+    ctx.drawImage(img, sx, sy, sw, sh, 0, 0, targetW, targetH);
 
     const compressed = canvas.toDataURL('image/jpeg', quality);
     if (compressed.startsWith('data:image/jpeg')) {

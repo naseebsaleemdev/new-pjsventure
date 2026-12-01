@@ -1,7 +1,7 @@
 # Security Specification — Pjs Venture Firestore Rules
 
 ## 1. Data Invariants
-1. **Public Catalog Integrity**: Any visitor can read `/vehicles/{vehicleId}`, `/vehicles/{vehicleId}/photos/{photoId}`, `/portal_settings/inventory`, `/chassisReports/{reportId}`, and published `/blogPosts/{postId}`, but ONLY verified administrators (`isAdmin()`) may create, update, or delete inventory, settings, blog posts, or chassis reports.
+1. **Public Catalog Integrity**: Any visitor can read `/vehicles/{vehicleId}` (including optional `portArrivalDate`, `vesselName`, and `trackingStage` schedule fields), `/vehicles/{vehicleId}/photos/{photoId}`, `/portal_settings/inventory`, `/chassisReports/{reportId}`, and published `/blogPosts/{postId}`, but ONLY verified administrators (`isAdmin()`) may create, update, or delete inventory, settings, blog posts, or chassis reports.
 2. **Path Variable Hardening**: Every document ID (`vehicleId`, `photoId`, `settingId`, `queryId`, `postId`, `reportId`, `adminUid`) must satisfy `isValidId(id)` (`^[a-zA-Z0-9_-]+$`, max 128 chars).
 3. **Subcollection Master Gate**: Every photo in `/vehicles/{vehicleId}/photos/{photoId}` must reference a valid existing (or atomically batched via `existsAfter`) parent `/vehicles/{vehicleId}` document and enforce `incoming().vehicleId == vehicleId`.
 4. **PII Isolation on Buyer Queries**: Public buyers can create `/queries/{queryId}` ONLY with `status == 'New'`, `createdAtTs == request.time`, and bounded strings. Only `isAdmin()` can `get`, `list`, `update`, or `delete` `/queries/{queryId}`.

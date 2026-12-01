@@ -1,6 +1,8 @@
-import { Check, Edit3, GitCompareArrows, MessageSquare, Plus } from 'lucide-react';
+import { Calendar, Check, Edit3, GitCompareArrows, MessageSquare, Plus } from 'lucide-react';
 import { calculateVehicleCif } from '../data/ports';
 import { DestinationPort, ShippingMethod, Vehicle } from '../types/vehicle';
+import { getPortArrivalSummary } from '../utils/portSchedule';
+import { PortPickupTracker } from './PortPickupTracker';
 import { VehicleImageCarousel } from './VehicleImageCarousel';
 
 interface VehicleCardProps {
@@ -36,6 +38,7 @@ export function VehicleCard({
 }: VehicleCardProps) {
   const cif = calculateVehicleCif(vehicle, selectedPort, shippingMethod, includeInsurance);
   const photoCount = Math.max(vehicle.galleryImages?.length || 0, vehicle.photoCount || 0) || 1;
+  const arrivalInfo = getPortArrivalSummary(vehicle);
 
   return (
     <article className="group bg-white border border-slate-200 rounded-xl overflow-hidden flex flex-col hover:-translate-y-0.5 hover:shadow-md transition-all duration-200">
@@ -114,43 +117,81 @@ export function VehicleCard({
 
         {/* FOB + Live CIF / Port Balance Pricing & Actions */}
         <div>
-          {vehicle.availability === 'Port Balance' && vehicle.portBalancePort ? (
-            <div className="mb-2.5 pb-2 border-b border-slate-100 flex items-center justify-between gap-2 text-[11px]">
-              <span className="font-semibold text-[#B91C1C]">
-                {vehicle.stockLocation || 'Port Balance'} · {vehicle.portBalancePort}
-              </span>
-              {vehicle.depositUsd && vehicle.portBalanceUsd && (
-                <span className="font-mono text-slate-600 tabular-nums">
-                  Dep ${vehicle.depositUsd.toLocaleString()} / Bal ${vehicle.portBalanceUsd.toLocaleString()}
-                </span>
+          {arrivalInfo.isPortBalance ? (
+            <div className="space-y-3">
+              {arrivalInfo.formattedDate && (
+                <div className="flex items-center gap-1.5 text-[11px] font-mono font-semibold text-[#B91C1C]">
+                  <Calendar className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>
+                    ETA {arrivalInfo.formattedDate} · {arrivalInfo.vesselName}
+                  </span>
+                </div>
+              )}
+
+              <PortPickupTracker vehicle={vehicle} variant="compact" />
+
+              {vehicle.portBalanceUsd ? (
+                <div className="space-y-1 text-xs">
+                  <div className="flex justify-between text-slate-500">
+                    <span>Original CIF Value</span>
+                    <span className="font-mono tabular-nums line-through">
+                      ${((vehicle.depositUsd || 0) + vehicle.portBalanceUsd).toLocaleString()}
+                    </span>
+                  </div>
+                  {typeof vehicle.depositUsd === 'number' && vehicle.depositUsd > 0 && (
+                    <div className="flex justify-between text-emerald-800">
+                      <span>Prior Deposit Paid</span>
+                      <span className="font-mono font-medium tabular-nums">
+                        -${vehicle.depositUsd.toLocaleString()}
+                      </span>
+                    </div>
+                  )}
+                  <div className="pt-1.5 border-t border-slate-100 flex justify-between items-baseline">
+                    <span className="text-xs font-semibold text-slate-800">
+                      Balance Due to Clear
+                    </span>
+                    <span className="font-mono text-xl font-bold text-[#B91C1C] tabular-nums">
+                      ${vehicle.portBalanceUsd.toLocaleString()}
+                    </span>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex items-baseline justify-between gap-2">
+                  <div>
+                    <span className="block text-[11px] text-slate-500">FOB Price</span>
+                    <span className="font-mono text-lg font-bold text-slate-950 tabular-nums">
+                      ${vehicle.fobUsd.toLocaleString()}
+                    </span>
+                  </div>
+                  <div className="text-right">
+                    <span className="block text-[11px] text-slate-500 truncate max-w-[155px]">
+                      Port Balance ({vehicle.portBalancePort})
+                    </span>
+                    <span className="font-mono text-base font-bold text-[#B91C1C] tabular-nums">
+                      ${cif.totalCifUsd.toLocaleString()}
+                    </span>
+                  </div>
+                </div>
               )}
             </div>
-          ) : null}
-
-          <div className="flex items-baseline justify-between gap-2">
-            <div>
-              <span className="block text-[11px] text-slate-500">FOB Price</span>
-              <span className="font-mono text-lg font-bold text-slate-950 tabular-nums">
-                ${vehicle.fobUsd.toLocaleString()}
-              </span>
+          ) : (
+            <div className="flex items-baseline justify-between gap-2">
+              <div>
+                <span className="block text-[11px] text-slate-500">FOB Price</span>
+                <span className="font-mono text-lg font-bold text-slate-950 tabular-nums">
+                  ${vehicle.fobUsd.toLocaleString()}
+                </span>
+              </div>
+              <div className="text-right">
+                <span className="block text-[11px] text-slate-500 truncate max-w-[155px]">
+                  Total CIF ({selectedPort.portName})
+                </span>
+                <span className="font-mono text-base font-bold text-[#B91C1C] tabular-nums">
+                  ${cif.totalCifUsd.toLocaleString()}
+                </span>
+              </div>
             </div>
-            <div className="text-right">
-              <span className="block text-[11px] text-slate-500 truncate max-w-[155px]">
-                {vehicle.availability === 'Port Balance' && vehicle.portBalancePort
-                  ? `Port Balance (${vehicle.portBalancePort})`
-                  : `Total CIF (${selectedPort.portName})`}
-              </span>
-              <span className="font-mono text-base font-bold text-[#B91C1C] tabular-nums">
-                $
-                {(vehicle.availability === 'Port Balance' &&
-                vehicle.depositUsd &&
-                vehicle.portBalanceUsd
-                  ? vehicle.depositUsd + vehicle.portBalanceUsd
-                  : cif.totalCifUsd
-                ).toLocaleString()}
-              </span>
-            </div>
-          </div>
+          )}
 
           <div className="mt-3 grid grid-cols-2 gap-2">
             <button
@@ -158,7 +199,7 @@ export function VehicleCard({
               onClick={() => onInspect(vehicle)}
               className="px-2.5 py-2 text-xs font-semibold text-slate-800 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
             >
-              Inspect &amp; CIF
+              Inspect &amp; Track
             </button>
             <button
               type="button"
@@ -166,7 +207,7 @@ export function VehicleCard({
               className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-semibold text-white bg-[#B91C1C] hover:bg-[#991B1B] rounded-lg transition-colors whitespace-nowrap cursor-pointer"
             >
               <MessageSquare className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Send Inquiry</span>
+              <span>{arrivalInfo.isPortBalance ? 'Claim Balance' : 'Send Inquiry'}</span>
             </button>
           </div>
 

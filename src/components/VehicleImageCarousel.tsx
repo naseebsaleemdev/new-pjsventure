@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type MouseEvent, type TouchEvent } from 'r
 import { Camera, Car, ChevronLeft, ChevronRight, Heart } from 'lucide-react';
 import { fetchVehicleGalleryFromFirestore } from '../data/firebaseStore';
 import { MAX_VEHICLE_GALLERY_PHOTOS, Vehicle } from '../types/vehicle';
+import { useNormalizedVehicleImage } from '../utils/vehicleImageTools';
+import { VehicleWatermark } from './VehicleWatermark';
 
 interface VehicleImageCarouselProps {
   vehicle: Vehicle;
@@ -52,7 +54,8 @@ export function VehicleImageCarousel({
   );
   const hasMultiple = totalCount > 1;
   const safeIndex = activeIndex < photos.length ? activeIndex : 0;
-  const activeUrl = photos[safeIndex] || vehicle.imageUrl;
+  const rawActiveUrl = photos[safeIndex] || vehicle.imageUrl;
+  const activeUrl = useNormalizedVehicleImage(rawActiveUrl);
 
   const ensureSubcollectionLoaded = async (targetIdx: number) => {
     if (
@@ -132,15 +135,18 @@ export function VehicleImageCarousel({
         className="w-full h-full block text-left cursor-pointer focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[#B91C1C]"
       >
         {!imgErrorMap[safeIndex] && activeUrl ? (
-          <img
-            src={activeUrl}
-            alt={`${vehicle.year} ${vehicle.make} ${vehicle.model} ${vehicle.trim} (${safeIndex + 1} of ${displayCount})`}
-            referrerPolicy="no-referrer"
-            onError={() =>
-              setImgErrorMap((prev) => ({ ...prev, [safeIndex]: true }))
-            }
-            className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-300"
-          />
+          <>
+            <img
+              src={activeUrl}
+              alt={`${vehicle.year} ${vehicle.make} ${vehicle.model} ${vehicle.trim} (${safeIndex + 1} of ${displayCount})`}
+              referrerPolicy="no-referrer"
+              onError={() =>
+                setImgErrorMap((prev) => ({ ...prev, [safeIndex]: true }))
+              }
+              className="w-full h-full object-cover object-center group-hover:scale-[1.02] transition-transform duration-300"
+            />
+            <VehicleWatermark size="md" />
+          </>
         ) : (
           <div className="w-full h-full flex flex-col items-center justify-center bg-gradient-to-br from-slate-100 to-slate-200 text-slate-500 p-4 text-center">
             <Car className="w-9 h-9 mb-2 text-slate-400" aria-hidden="true" />

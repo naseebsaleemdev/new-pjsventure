@@ -231,6 +231,15 @@ function sanitizeVehicleDocPayload(
   if (vehicle.portBalancePort) {
     payload.portBalancePort = String(vehicle.portBalancePort).slice(0, 80);
   }
+  if (vehicle.portArrivalDate && vehicle.portArrivalDate.trim()) {
+    payload.portArrivalDate = String(vehicle.portArrivalDate).trim().slice(0, 40);
+  }
+  if (vehicle.vesselName && vehicle.vesselName.trim()) {
+    payload.vesselName = String(vehicle.vesselName).trim().slice(0, 120);
+  }
+  if (vehicle.trackingStage) {
+    payload.trackingStage = vehicle.trackingStage;
+  }
   if (typeof vehicle.depositUsd === 'number') {
     payload.depositUsd = Math.max(0, vehicle.depositUsd);
   }
@@ -274,6 +283,13 @@ function docDataToVehicle(raw: Record<string, unknown>, id: string): Vehicle {
       : {}),
     ...(raw.portBalancePort
       ? { portBalancePort: String(raw.portBalancePort) }
+      : {}),
+    ...(raw.portArrivalDate
+      ? { portArrivalDate: String(raw.portArrivalDate) }
+      : {}),
+    ...(raw.vesselName ? { vesselName: String(raw.vesselName) } : {}),
+    ...(raw.trackingStage
+      ? { trackingStage: raw.trackingStage as Vehicle['trackingStage'] }
       : {}),
     ...(typeof raw.depositUsd === 'number' ? { depositUsd: raw.depositUsd } : {}),
     ...(typeof raw.portBalanceUsd === 'number'

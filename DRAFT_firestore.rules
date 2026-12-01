@@ -78,7 +78,8 @@ service cloud.firestore {
         'chassisCode', 'engineCc', 'fuel', 'transmission', 'drive', 'steering',
         'mileageKm', 'color', 'seats', 'doors', 'auctionGrade', 'interiorGrade',
         'exteriorGrade', 'yardPort', 'stockCountry', 'stockLocation',
-        'portBalancePort', 'depositUsd', 'portBalanceUsd', 'fobUsd', 'discountPct',
+        'portBalancePort', 'portArrivalDate', 'vesselName', 'trackingStage',
+        'depositUsd', 'portBalanceUsd', 'fobUsd', 'discountPct',
         'm3Volume', 'imageUrl', 'galleryImages', 'photoCount', 'inspectionAgency',
         'features', 'inspectorNote', 'availability', 'updatedAt'
       ]) &&
@@ -107,6 +108,9 @@ service cloud.firestore {
       (!('stockCountry' in data) || (data.stockCountry is string && data.stockCountry.size() <= 60)) &&
       (!('stockLocation' in data) || (data.stockLocation in ['Japan Yard', 'Port Balance (At Port)', 'Port Balance (In Transit)'])) &&
       (!('portBalancePort' in data) || (data.portBalancePort is string && data.portBalancePort.size() <= 80)) &&
+      (!('portArrivalDate' in data) || (data.portArrivalDate is string && data.portArrivalDate.size() <= 40)) &&
+      (!('vesselName' in data) || (data.vesselName is string && data.vesselName.size() <= 120)) &&
+      (!('trackingStage' in data) || (data.trackingStage in ['In Transit', 'At Port', 'Customs Clearing', 'Ready for Pickup'])) &&
       (!('depositUsd' in data) || (data.depositUsd is number && data.depositUsd >= 0)) &&
       (!('portBalanceUsd' in data) || (data.portBalanceUsd is number && data.portBalanceUsd >= 0)) &&
       data.fobUsd is number && data.fobUsd >= 0 &&
@@ -282,7 +286,8 @@ service cloud.firestore {
           'chassisCode', 'engineCc', 'fuel', 'transmission', 'drive', 'steering',
           'mileageKm', 'color', 'seats', 'doors', 'auctionGrade', 'interiorGrade',
           'exteriorGrade', 'yardPort', 'stockCountry', 'stockLocation',
-          'portBalancePort', 'depositUsd', 'portBalanceUsd', 'fobUsd', 'discountPct',
+          'portBalancePort', 'portArrivalDate', 'vesselName', 'trackingStage',
+          'depositUsd', 'portBalanceUsd', 'fobUsd', 'discountPct',
           'm3Volume', 'imageUrl', 'galleryImages', 'photoCount', 'inspectionAgency',
           'features', 'inspectorNote', 'availability', 'updatedAt'
         ]);

@@ -179,6 +179,12 @@ export const MAX_VEHICLE_GALLERY_PHOTOS = 10;
 
 export type StockLocationType = 'Japan Yard' | 'Port Balance (At Port)' | 'Port Balance (In Transit)';
 
+export type PortTrackingStage =
+  | 'In Transit'
+  | 'At Port'
+  | 'Customs Clearing'
+  | 'Ready for Pickup';
+
 export interface Vehicle {
   id: string;
   stockNo: string;
@@ -205,6 +211,9 @@ export interface Vehicle {
   stockCountry?: string;
   stockLocation?: StockLocationType;
   portBalancePort?: string;
+  portArrivalDate?: string;
+  vesselName?: string;
+  trackingStage?: PortTrackingStage;
   depositUsd?: number;
   portBalanceUsd?: number;
   fobUsd: number;

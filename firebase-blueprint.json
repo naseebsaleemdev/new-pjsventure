@@ -30,6 +30,12 @@
         "stockCountry": { "type": "string", "maxLength": 60 },
         "stockLocation": { "type": "string", "enum": ["Japan Yard", "Port Balance (At Port)", "Port Balance (In Transit)"] },
         "portBalancePort": { "type": "string", "maxLength": 80 },
+        "portArrivalDate": { "type": "string", "maxLength": 40 },
+        "vesselName": { "type": "string", "maxLength": 120 },
+        "trackingStage": {
+          "type": "string",
+          "enum": ["In Transit", "At Port", "Customs Clearing", "Ready for Pickup"]
+        },
         "depositUsd": { "type": "number" },
         "portBalanceUsd": { "type": "number" },
         "fobUsd": { "type": "number" },
