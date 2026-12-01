@@ -768,6 +768,12 @@ export function VehicleRowCard({
                     </span>
                   </div>
                 )}
+                <div className="flex items-center justify-between text-slate-600 pt-0.5">
+                  <span>Shipping</span>
+                  <span className="font-medium text-slate-900">
+                    {arrivalInfo.portShippingMethod}
+                  </span>
+                </div>
               </div>
             </>
           ) : (

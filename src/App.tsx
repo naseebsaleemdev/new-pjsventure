@@ -1578,9 +1578,9 @@ export default function App() {
             onChangeShippingMethod={setShippingMethod}
             onChangeInsurance={setIncludeInsurance}
             onToggleInquiry={toggleInquiryVehicle}
+            onQuickQuote={handleQuickQuote}
             onToggleCompare={toggleCompareVehicle}
             onToggleFavorite={toggleFavoriteVehicle}
-            onSubmitDirectQuery={handleAddPortalQuery}
             onSelectVehicle={handleOpenVehicleSinglePage}
             onInspectChassis={(chassisCode) => {
               setSelectedChassisForReport(chassisCode);

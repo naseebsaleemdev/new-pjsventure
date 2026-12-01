@@ -1,11 +1,10 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Anchor,
   ArrowRight,
   Calendar,
   Car,
   Check,
-  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Copy,
@@ -15,7 +14,6 @@ import {
   Heart,
   Lock,
   Printer,
-  ShieldCheck,
   Ship,
   X,
 } from 'lucide-react';
@@ -23,7 +21,6 @@ import { fetchVehicleGalleryFromFirestore } from '../data/firebaseStore';
 import { calculateVehicleCif, DESTINATION_PORTS } from '../data/ports';
 import {
   DestinationPort,
-  PortalQuery,
   ShippingMethod,
   Vehicle,
 } from '../types/vehicle';
@@ -65,11 +62,9 @@ interface VehicleSinglePageProps {
   onChangeShippingMethod: (method: ShippingMethod) => void;
   onChangeInsurance: (include: boolean) => void;
   onToggleInquiry: (vehicle: Vehicle) => void;
+  onQuickQuote?: (vehicle: Vehicle) => void;
   onToggleCompare: (vehicle: Vehicle) => void;
   onToggleFavorite?: (vehicle: Vehicle) => void;
-  onSubmitDirectQuery: (
-    query: Omit<PortalQuery, 'id' | 'referenceId' | 'status' | 'createdAt'>
-  ) => PortalQuery;
   onSelectVehicle: (vehicle: Vehicle) => void;
   onInspectChassis?: (chassisCode: string) => void;
   onFilterMake?: (make: string) => void;
@@ -100,9 +95,9 @@ export function VehicleSinglePage({
   onChangeShippingMethod,
   onChangeInsurance,
   onToggleInquiry,
+  onQuickQuote,
   onToggleCompare,
   onToggleFavorite,
-  onSubmitDirectQuery,
   onSelectVehicle,
   onInspectChassis,
   onFilterMake,
@@ -124,19 +119,10 @@ export function VehicleSinglePage({
   const [imgError, setImgError] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
 
-  // Direct Inquiry Form State
-  const [buyerName, setBuyerName] = useState('');
-  const [companyName, setCompanyName] = useState('');
-  const [email, setEmail] = useState('');
-  const [phoneWhatsApp, setPhoneWhatsApp] = useState('');
-  const [notes, setNotes] = useState('');
-  const [submittedQuery, setSubmittedQuery] = useState<PortalQuery | null>(null);
-
   useEffect(() => {
     setActivePhotoIndex(0);
     setImgError(false);
     setIsLightboxOpen(false);
-    setSubmittedQuery(null);
     setCloudGallery(null);
 
     let cancelled = false;
@@ -199,35 +185,6 @@ export function VehicleSinglePage({
     } catch {
       setCopiedLink(false);
     }
-  };
-
-  const handleInquirySubmit = (e: FormEvent) => {
-    e.preventDefault();
-    if (!buyerName.trim() || !email.trim() || !phoneWhatsApp.trim()) return;
-
-    const created = onSubmitDirectQuery({
-      type: 'Vehicle Inquiry',
-      buyerName: buyerName.trim(),
-      companyName: companyName.trim() || 'Private Importer',
-      email: email.trim(),
-      phoneWhatsApp: phoneWhatsApp.trim(),
-      destinationPort: isPortBalance
-        ? vehicle.portBalancePort || `${selectedPort.portName}, ${selectedPort.country}`
-        : `${selectedPort.portName}, ${selectedPort.country}`,
-      shippingMethod,
-      subject: isPortBalance
-        ? `Port Balance Claim: ${vehicle.year} ${vehicle.make} ${vehicle.model} (${vehicle.stockNo}) — ${vehicle.portBalancePort}`
-        : `${vehicle.year} ${vehicle.make} ${vehicle.model} (${vehicle.stockNo})`,
-      vehicleRefs: [vehicle.stockNo],
-      estimatedCifUsd: isPortBalance ? balanceDueUsd : cif.totalCifUsd,
-      notes:
-        notes.trim() ||
-        (isPortBalance
-          ? `Requesting B/L Consignee Transfer & Remaining Balance settlement ($${balanceDueUsd.toLocaleString()}) at ${vehicle.portBalancePort}${arrivalInfo.formattedDate ? ` (Arrival ${arrivalInfo.formattedDate})` : ''}.`
-          : `Requesting official Proforma Invoice and ${vehicle.inspectionAgency} inspection schedule for ${vehicle.stockNo}.`),
-    });
-
-    setSubmittedQuery(created);
   };
 
   // SBT-style paired specification rows
@@ -730,6 +687,12 @@ export function VehicleSinglePage({
                     </span>
                   </div>
                   <div className="flex justify-between gap-4">
+                    <span className="text-slate-500">Shipping Method</span>
+                    <span className="font-medium text-slate-950 text-right">
+                      {arrivalInfo.portShippingMethod} (Fixed)
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-4">
                     <span className="text-slate-500">Status</span>
                     <span className="font-medium text-blue-900 text-right">
                       {arrivalInfo.trackingStage}
@@ -763,11 +726,17 @@ export function VehicleSinglePage({
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-blue-200/80 text-xs">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-blue-200/80 text-xs">
                     <div>
                       <div className="text-slate-500">Vessel Name</div>
                       <div className="font-medium text-slate-950 mt-0.5">
                         {arrivalInfo.vesselName}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-slate-500">Shipping Method</div>
+                      <div className="font-medium text-slate-950 mt-0.5">
+                        {arrivalInfo.portShippingMethod}
                       </div>
                     </div>
                     <div>
@@ -807,11 +776,7 @@ export function VehicleSinglePage({
                 <div className="space-y-2">
                   <button
                     type="button"
-                    onClick={() => {
-                      const el = document.getElementById('sp-name');
-                      el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                      window.setTimeout(() => el?.focus(), 250);
-                    }}
+                    onClick={() => (onQuickQuote || onToggleInquiry)(vehicle)}
                     className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-semibold text-white bg-[#B91C1C] hover:bg-[#991B1B] rounded-lg transition-colors cursor-pointer"
                   >
                     <span>Claim &amp; Pay Remaining Balance</span>
@@ -944,142 +909,6 @@ export function VehicleSinglePage({
               </div>
             </div>
           )}
-
-          {/* Step 2: Direct Free Quote / Claim Balance Form */}
-          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-            <div className="px-5 py-3.5 bg-[#B91C1C] text-white">
-              <h2 className="font-display text-sm font-bold">
-                {isPortBalance
-                  ? `Claim Balance at ${vehicle.portBalancePort}`
-                  : 'Step 2. Get Free Price Quote / Reserve Unit'}
-              </h2>
-              <p className="text-[11px] text-red-100 mt-0.5">
-                {isPortBalance
-                  ? `Stock No. ${vehicle.stockNo} · B/L Consignee Re-Assignment Invoice within 2 hrs`
-                  : `Stock No. ${vehicle.stockNo} · Proforma Invoice dispatched within 2 hrs`}
-              </p>
-            </div>
-
-            <div className="p-5">
-              {submittedQuery ? (
-                <div className="p-4 bg-[#F8F9FA] border border-slate-200 rounded-xl space-y-2.5">
-                  <div className="flex items-start gap-2.5">
-                    <CheckCircle2
-                      className="w-5 h-5 text-emerald-700 shrink-0 mt-0.5"
-                      aria-hidden="true"
-                    />
-                    <div>
-                      <p className="font-mono text-xs font-semibold text-emerald-800">
-                        {submittedQuery.referenceId} — Quote Request Sent
-                      </p>
-                      <p className="text-sm font-semibold text-slate-950 mt-0.5">
-                        Received by Yokohama Export Desk
-                      </p>
-                      <p className="text-xs text-slate-600 mt-1">
-                        Your CIF quote for {vehicle.year} {vehicle.make} {vehicle.model} ({selectedPort.portName}: ${cif.totalCifUsd.toLocaleString()}) is logged for immediate response.
-                      </p>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setSubmittedQuery(null)}
-                    className="text-xs font-semibold text-[#B91C1C] hover:underline cursor-pointer"
-                  >
-                    Submit another inquiry for this unit
-                  </button>
-                </div>
-              ) : (
-                <form onSubmit={handleInquirySubmit} className="space-y-3">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    <div>
-                      <label htmlFor="sp-name" className="block text-xs font-medium text-slate-700 mb-1">
-                        Your Name *
-                      </label>
-                      <input
-                        id="sp-name"
-                        type="text"
-                        required
-                        value={buyerName}
-                        onChange={(e) => setBuyerName(e.target.value)}
-                        placeholder="Full name"
-                        className="w-full px-3 py-2 text-xs bg-[#F8F9FA] border border-slate-300 rounded-lg focus:outline-none focus:border-[#B91C1C]"
-                      />
-                    </div>
-                    <div>
-                      <label htmlFor="sp-company" className="block text-xs font-medium text-slate-700 mb-1">
-                        Company / Dealership
-                      </label>
-                      <input
-                        id="sp-company"
-                        type="text"
-                        value={companyName}
-                        onChange={(e) => setCompanyName(e.target.value)}
-                        placeholder="Optional"
-                        className="w-full px-3 py-2 text-xs bg-[#F8F9FA] border border-slate-300 rounded-lg focus:outline-none focus:border-[#B91C1C]"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    <div>
-                      <label htmlFor="sp-email" className="block text-xs font-medium text-slate-700 mb-1">
-                        Email Address *
-                      </label>
-                      <input
-                        id="sp-email"
-                        type="email"
-                        required
-                        value={email}
-                        onChange={(e) => setEmail(e.target.value)}
-                        placeholder="buyer@company.com"
-                        className="w-full px-3 py-2 text-xs bg-[#F8F9FA] border border-slate-300 rounded-lg focus:outline-none focus:border-[#B91C1C]"
-                      />
-                    </div>
-                    <div>
-                      <label htmlFor="sp-phone" className="block text-xs font-medium text-slate-700 mb-1">
-                        WhatsApp / Phone *
-                      </label>
-                      <input
-                        id="sp-phone"
-                        type="tel"
-                        required
-                        value={phoneWhatsApp}
-                        onChange={(e) => setPhoneWhatsApp(e.target.value)}
-                        placeholder="+254 / +92 / +971..."
-                        className="w-full px-3 py-2 text-xs bg-[#F8F9FA] border border-slate-300 rounded-lg focus:outline-none focus:border-[#B91C1C]"
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label htmlFor="sp-notes" className="block text-xs font-medium text-slate-700 mb-1">
-                      Message / Consignee Instructions
-                    </label>
-                    <textarea
-                      id="sp-notes"
-                      rows={2}
-                      value={notes}
-                      onChange={(e) => setNotes(e.target.value)}
-                      placeholder="Request auction sheet, undercarriage photos, or Proforma Invoice..."
-                      className="w-full px-3 py-2 text-xs bg-[#F8F9FA] border border-slate-300 rounded-lg focus:outline-none focus:border-[#B91C1C]"
-                    />
-                  </div>
-
-                  <button
-                    type="submit"
-                    className="w-full py-2.5 px-4 text-xs font-semibold text-white bg-[#B91C1C] hover:bg-[#991B1B] rounded-lg transition-colors cursor-pointer"
-                  >
-                    Get Free Price Quote for {vehicle.stockNo}
-                  </button>
-
-                  <div className="flex items-center gap-2 text-[11px] text-slate-500">
-                    <ShieldCheck className="w-4 h-4 text-slate-600 shrink-0" aria-hidden="true" />
-                    <span>No obligation · Direct export coordinator response</span>
-                  </div>
-                </form>
-              )}
-            </div>
-          </div>
         </div>
       </div>
 

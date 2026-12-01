@@ -185,18 +185,22 @@ export function FloatingWhatsApp({
       ? `${window.location.origin}/car/${chosenVehicle.id}`
       : '';
 
+  const isChosenPortBalance =
+    chosenVehicle?.availability === 'Port Balance' &&
+    Boolean((chosenVehicle.portBalancePort || '').trim());
+
   const waMessageBody = [
     'Hello Pjs Venture Sales Team,',
     chosenVehicle
       ? `Inquiry for: ${chosenVehicle.year} ${chosenVehicle.make} ${chosenVehicle.model} (${chosenVehicle.stockNo})`
       : 'General Inventory & Port Balance Inquiry',
     chosenVehicle
-      ? chosenVehicle.availability === 'Port Balance' && chosenVehicle.portBalancePort
-        ? `Terms: Port Balance (${chosenVehicle.portBalancePort}) · Total $${chosenVehicle.fobUsd.toLocaleString()}`
+      ? isChosenPortBalance
+        ? `Terms: Port Balance (${chosenVehicle.portBalancePort} · ${chosenVehicle.portShippingMethod || 'Ro-Ro Vessel'}) · Balance Due $${(chosenVehicle.portBalanceUsd || chosenVehicle.fobUsd).toLocaleString()}`
         : `FOB Price: $${chosenVehicle.fobUsd.toLocaleString()} (${chosenVehicle.yardPort})`
       : '',
     vehicleDirectUrl ? `Listing: ${vehicleDirectUrl}` : '',
-    `Destination Port: ${selectedPort.portName}, ${selectedPort.country}`,
+    `Destination Port: ${isChosenPortBalance ? chosenVehicle?.portBalancePort : `${selectedPort.portName}, ${selectedPort.country}`}`,
     buyerName.trim() ? `Name: ${buyerName.trim()}` : '',
     message.trim(),
   ]
@@ -253,11 +257,19 @@ export function FloatingWhatsApp({
       companyName: 'WhatsApp Sales Lead',
       email: 'Via WhatsApp Chat',
       phoneWhatsApp: phoneWhatsApp.trim(),
-      destinationPort: `${selectedPort.portName}, ${selectedPort.country}`,
+      destinationPort: isChosenPortBalance
+        ? chosenVehicle?.portBalancePort || `${selectedPort.portName}, ${selectedPort.country}`
+        : `${selectedPort.portName}, ${selectedPort.country}`,
+      ...(isChosenPortBalance
+        ? { shippingMethod: chosenVehicle?.portShippingMethod || 'Ro-Ro Vessel' }
+        : {}),
       subject: chosenVehicle
         ? `WhatsApp: ${chosenVehicle.year} ${chosenVehicle.make} ${chosenVehicle.model} (${chosenVehicle.stockNo})`
         : 'WhatsApp Real-Time Inventory Inquiry',
       vehicleRefs: chosenVehicle ? [chosenVehicle.stockNo] : [],
+      ...(isChosenPortBalance && chosenVehicle?.portBalanceUsd
+        ? { estimatedCifUsd: chosenVehicle.portBalanceUsd }
+        : {}),
       notes: message.trim(),
     });
 

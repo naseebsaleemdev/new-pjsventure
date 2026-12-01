@@ -79,7 +79,7 @@ service cloud.firestore {
         'mileageKm', 'color', 'seats', 'doors', 'auctionGrade', 'interiorGrade',
         'exteriorGrade', 'yardPort', 'stockCountry', 'stockLocation',
         'portBalancePort', 'portArrivalDate', 'vesselName', 'trackingStage',
-        'depositUsd', 'portBalanceUsd', 'fobUsd', 'discountPct',
+        'portShippingMethod', 'depositUsd', 'portBalanceUsd', 'fobUsd', 'discountPct',
         'm3Volume', 'imageUrl', 'galleryImages', 'photoCount', 'inspectionAgency',
         'features', 'inspectorNote', 'availability', 'updatedAt'
       ]) &&
@@ -111,6 +111,7 @@ service cloud.firestore {
       (!('portArrivalDate' in data) || (data.portArrivalDate is string && data.portArrivalDate.size() <= 40)) &&
       (!('vesselName' in data) || (data.vesselName is string && data.vesselName.size() <= 120)) &&
       (!('trackingStage' in data) || (data.trackingStage in ['In Transit', 'At Port', 'Customs Clearing', 'Ready for Pickup'])) &&
+      (!('portShippingMethod' in data) || (data.portShippingMethod in ['Ro-Ro Vessel', 'Container (20ft)'])) &&
       (!('depositUsd' in data) || (data.depositUsd is number && data.depositUsd >= 0)) &&
       (!('portBalanceUsd' in data) || (data.portBalanceUsd is number && data.portBalanceUsd >= 0)) &&
       data.fobUsd is number && data.fobUsd >= 0 &&
@@ -287,7 +288,7 @@ service cloud.firestore {
           'mileageKm', 'color', 'seats', 'doors', 'auctionGrade', 'interiorGrade',
           'exteriorGrade', 'yardPort', 'stockCountry', 'stockLocation',
           'portBalancePort', 'portArrivalDate', 'vesselName', 'trackingStage',
-          'depositUsd', 'portBalanceUsd', 'fobUsd', 'discountPct',
+          'portShippingMethod', 'depositUsd', 'portBalanceUsd', 'fobUsd', 'discountPct',
           'm3Volume', 'imageUrl', 'galleryImages', 'photoCount', 'inspectionAgency',
           'features', 'inspectorNote', 'availability', 'updatedAt'
         ]);

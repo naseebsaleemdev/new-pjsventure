@@ -1,4 +1,4 @@
-import { PortTrackingStage, Vehicle } from '../types/vehicle';
+import { PortTrackingStage, ShippingMethod, Vehicle } from '../types/vehicle';
 
 export const PORT_TRACKING_STEPS: PortTrackingStage[] = [
   'In Transit',
@@ -56,6 +56,7 @@ export interface PortArrivalSummary {
   formattedDate: string | null;
   vesselName: string;
   trackingStage: PortTrackingStage;
+  portShippingMethod: ShippingMethod;
   stageLabel: string;
   scheduleHeadline: string;
   shortLabel: string;
@@ -66,6 +67,10 @@ export function getPortArrivalSummary(vehicle: Vehicle): PortArrivalSummary {
   const portName = (vehicle.portBalancePort || '').trim();
   const isPortBalance = vehicle.availability === 'Port Balance' && Boolean(portName);
   const trackingStage = resolvePortTrackingStage(vehicle);
+  const portShippingMethod: ShippingMethod =
+    vehicle.portShippingMethod === 'Container (20ft)'
+      ? 'Container (20ft)'
+      : 'Ro-Ro Vessel';
   const isInTransit =
     vehicle.stockLocation === 'Port Balance (In Transit)' ||
     trackingStage === 'In Transit';
@@ -82,6 +87,7 @@ export function getPortArrivalSummary(vehicle: Vehicle): PortArrivalSummary {
       formattedDate: null,
       vesselName: `${vehicle.yardPort} Yard`,
       trackingStage: 'In Transit',
+      portShippingMethod,
       stageLabel: vehicle.availability,
       scheduleHeadline: `${vehicle.yardPort} Yard, Japan`,
       shortLabel: `${vehicle.yardPort}, Japan`,
@@ -115,6 +121,7 @@ export function getPortArrivalSummary(vehicle: Vehicle): PortArrivalSummary {
     formattedDate,
     vesselName,
     trackingStage,
+    portShippingMethod,
     stageLabel,
     scheduleHeadline,
     shortLabel,

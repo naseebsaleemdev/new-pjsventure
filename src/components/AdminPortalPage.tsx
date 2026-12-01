@@ -61,6 +61,7 @@ import {
   PortTrackingStage,
   QueryStatus,
   QueryType,
+  ShippingMethod,
   StaffRole,
   StaffUser,
   SteeringSide,
@@ -290,6 +291,7 @@ export function AdminPortalPage({
   const [portArrivalDate, setPortArrivalDate] = useState('');
   const [vesselName, setVesselName] = useState('');
   const [trackingStage, setTrackingStage] = useState<PortTrackingStage>('In Transit');
+  const [portShippingMethod, setPortShippingMethod] = useState<ShippingMethod>('Ro-Ro Vessel');
   const [depositUsd, setDepositUsd] = useState(5000);
   const [portBalanceUsd, setPortBalanceUsd] = useState(18500);
   const [galleryImages, setGalleryImages] = useState<string[]>([]);
@@ -763,6 +765,7 @@ export function AdminPortalPage({
     setPortArrivalDate('');
     setVesselName('');
     setTrackingStage('In Transit');
+    setPortShippingMethod('Ro-Ro Vessel');
     setGalleryImages([]);
     setVehicleSaveError(null);
     setStockNo(`PJV-${84500 + vehicles.length + 1}`);
@@ -799,6 +802,7 @@ export function AdminPortalPage({
       v.trackingStage ||
         (v.stockLocation === 'Port Balance (At Port)' ? 'At Port' : 'In Transit')
     );
+    setPortShippingMethod(v.portShippingMethod || 'Ro-Ro Vessel');
     setDepositUsd(v.depositUsd || 5000);
     setPortBalanceUsd(v.portBalanceUsd || 18500);
     setFeaturesText(v.features.join(', '));
@@ -1014,6 +1018,7 @@ export function AdminPortalPage({
               : {}),
             ...(vesselName.trim() ? { vesselName: vesselName.trim() } : {}),
             trackingStage,
+            portShippingMethod,
             depositUsd: Number(depositUsd),
             portBalanceUsd: Number(portBalanceUsd),
           }
@@ -1050,6 +1055,7 @@ export function AdminPortalPage({
       setPortArrivalDate('');
       setVesselName('');
       setTrackingStage('In Transit');
+      setPortShippingMethod('Ro-Ro Vessel');
       setGalleryImages([]);
       setStockNo(`PJV-${84500 + vehicles.length + 2}`);
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1817,9 +1823,17 @@ export function AdminPortalPage({
                             {selectedQuery.destinationPort}
                           </dd>
                         </div>
+                        {selectedQuery.shippingMethod && (
+                          <div>
+                            <dt className="text-slate-500">Shipping Method</dt>
+                            <dd className="font-medium text-slate-900 mt-0.5">
+                              {selectedQuery.shippingMethod}
+                            </dd>
+                          </div>
+                        )}
                         {selectedQuery.estimatedCifUsd && (
                           <div>
-                            <dt className="text-slate-500">Est. Total CIF</dt>
+                            <dt className="text-slate-500">Est. Total / Balance</dt>
                             <dd className="font-mono font-bold text-[#B91C1C] mt-0.5 tabular-nums">
                               ${selectedQuery.estimatedCifUsd.toLocaleString()}
                             </dd>
@@ -2431,6 +2445,22 @@ export function AdminPortalPage({
                             placeholder="e.g. MV Glovis Supreme"
                             className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg"
                           />
+                        </div>
+                        <div>
+                          <label htmlFor="add-pb-shipping" className="block text-xs font-semibold text-slate-700 mb-1">
+                            Shipping Method (Fixed)
+                          </label>
+                          <select
+                            id="add-pb-shipping"
+                            value={portShippingMethod}
+                            onChange={(e) =>
+                              setPortShippingMethod(e.target.value as ShippingMethod)
+                            }
+                            className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg"
+                          >
+                            <option value="Ro-Ro Vessel">Ro-Ro Vessel</option>
+                            <option value="Container (20ft)">Container (20ft)</option>
+                          </select>
                         </div>
                         <div>
                           <label htmlFor="add-pb-deposit" className="block text-xs font-semibold text-slate-700 mb-1">

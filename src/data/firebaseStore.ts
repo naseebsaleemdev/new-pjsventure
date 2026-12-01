@@ -240,6 +240,9 @@ function sanitizeVehicleDocPayload(
   if (vehicle.trackingStage) {
     payload.trackingStage = vehicle.trackingStage;
   }
+  if (vehicle.portShippingMethod) {
+    payload.portShippingMethod = vehicle.portShippingMethod;
+  }
   if (typeof vehicle.depositUsd === 'number') {
     payload.depositUsd = Math.max(0, vehicle.depositUsd);
   }
@@ -290,6 +293,9 @@ function docDataToVehicle(raw: Record<string, unknown>, id: string): Vehicle {
     ...(raw.vesselName ? { vesselName: String(raw.vesselName) } : {}),
     ...(raw.trackingStage
       ? { trackingStage: raw.trackingStage as Vehicle['trackingStage'] }
+      : {}),
+    ...(raw.portShippingMethod
+      ? { portShippingMethod: raw.portShippingMethod as Vehicle['portShippingMethod'] }
       : {}),
     ...(typeof raw.depositUsd === 'number' ? { depositUsd: raw.depositUsd } : {}),
     ...(typeof raw.portBalanceUsd === 'number'

@@ -36,6 +36,7 @@
           "type": "string",
           "enum": ["In Transit", "At Port", "Customs Clearing", "Ready for Pickup"]
         },
+        "portShippingMethod": { "type": "string", "enum": ["Ro-Ro Vessel", "Container (20ft)"] },
         "depositUsd": { "type": "number" },
         "portBalanceUsd": { "type": "number" },
         "fobUsd": { "type": "number" },

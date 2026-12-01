@@ -154,6 +154,12 @@ export function VehicleCard({
                       ${vehicle.portBalanceUsd.toLocaleString()}
                     </span>
                   </div>
+                  <div className="flex justify-between text-[11px] text-slate-500">
+                    <span>Fixed Dispatch</span>
+                    <span className="font-medium text-slate-700">
+                      {vehicle.portBalancePort} · {arrivalInfo.portShippingMethod}
+                    </span>
+                  </div>
                 </div>
               ) : (
                 <div className="flex items-baseline justify-between gap-2">

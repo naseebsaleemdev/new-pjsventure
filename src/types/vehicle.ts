@@ -214,6 +214,7 @@ export interface Vehicle {
   portArrivalDate?: string;
   vesselName?: string;
   trackingStage?: PortTrackingStage;
+  portShippingMethod?: ShippingMethod;
   depositUsd?: number;
   portBalanceUsd?: number;
   fobUsd: number;
